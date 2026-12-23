@@ -38,7 +38,7 @@ In that one car. "Short" = seen working, but not yet proven over many drives.
 - Android Auto always believes the car is parked, also while driving
 - No system sounds; the assistant has no button of its own
 - **Apple CarPlay does not work yet.** It is planned for the future; no work on it has started
-- No wireless Android Auto
+- **No wireless Android Auto yet**, only over the USB cable. It is planned
 - Other software versions and other cars are untested
 
 ## The plan
@@ -47,7 +47,8 @@ In that one car. "Short" = seen working, but not yet proven over many drives.
 3. Tell Android Auto when the car is driving; a steering wheel button for the assistant
 4. Collect results from other software versions
 5. **Apple CarPlay**, once Android Auto is stable
-6. Later: other software versions, the map in the instrument cluster, wireless (all only ideas so far)
+6. **Wireless Android Auto**: first find out whether the MMI's own Bluetooth and Wi-Fi are enough, or whether it needs an extra adapter. Not proven yet
+7. Later: other software versions, the map in the instrument cluster (only ideas so far)
 
 ## Warning
 **Android Auto thinks the car is parked, so it does not lock anything while you drive. Set everything up before you drive off.**
