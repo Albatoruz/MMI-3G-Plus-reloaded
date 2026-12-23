@@ -1,0 +1,109 @@
+import de.audi.atip.hmi.event.*;
+import de.audi.atip.hmi.model.*;
+import de.audi.tghu.hmi.view.*;
+import de.audi.tghu.hmi.view.d4.*;
+import java.io.*;
+import java.lang.reflect.*;
+import org.mmi3gplus.appconnect.*;
+
+/** PC: the hooks against the real aa-hu (--no-usb: never touches a phone) and Audi's own event and layout classes. */
+public class AppConnectTest {
+    static int bad;
+    static void ok(String what, boolean good) { System.out.println((good ? "  ok   " : "  FAIL ") + what); if (!good) bad++; }
+    static KeyEvent key(int k) { return new KeyEvent(null, 0, k, 0); }
+    static int code(int k) { return key(k).getKeyCode(); }
+    static boolean press(int k) throws Exception { boolean r = AppConnect.pressed(key(k)); Thread.sleep(250); return r; }
+    static boolean turn(int dir) throws Exception { boolean r = AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 17, dir, 1, 0)); Thread.sleep(250); return r; }
+    /** aa-hu played by this test: late answers, a hang, and what arrives in which order. */
+    static void fake() throws Exception {
+        java.net.ServerSocket ss = null;
+        for (int i = 0; i < 50 && ss == null; i++) try { ss = new java.net.ServerSocket(5300, 5, java.net.InetAddress.getByName("127.0.0.1")); } catch (IOException e) { Thread.sleep(100); }
+        java.net.Socket s = ss.accept(); final BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream())); OutputStream o = s.getOutputStream();
+        final java.util.Vector got = new java.util.Vector();
+        Thread t = new Thread() { public void run() { try { String l; while ((l = in.readLine()) != null) got.add(System.currentTimeMillis() + " " + l); } catch (IOException e) { } } }; t.setDaemon(true); t.start();
+        say(o, "status phone=1 open=0"); Thread.sleep(200); ack(o, got);
+        AppConnect.open(); Thread.sleep(150); ack(o, got); say(o, "status phone=1 open=1"); Thread.sleep(150); ok("fake: open", AppConnect.isOpen());
+        for (int i = 0; i < 40; i++) AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0));
+        AppConnect.close(); say(o, "status phone=1 open=1"); Thread.sleep(200);
+        ok("stuck case 1: 40 turns, then BACK: 'hide' gets through", seen(got, "hide")); ok("stuck case 2: a late 'open=1' does not open it again", !AppConnect.isOpen());
+        ack(o, got); say(o, "status phone=1 open=0"); Thread.sleep(150); say(o, "status phone=1 open=1"); Thread.sleep(150); ok("later 'open=1' counts (phone connected)", AppConnect.isOpen());
+        int[] ks = { 17, 9, 11, 10, 12 }; String[] ws = { "ok", "back", "up", "home", "down" }; boolean right = true;
+        for (int i = 0; i < 5; i++) { got.clear(); right &= AppConnect.pressed(key(ks[i])); Thread.sleep(60); right &= count(got, ws[i]) == 1; right &= AppConnect.released(key(ks[i])); }
+        ok("button mapping: knob ok, upper left back, upper right up, lower left home, lower right down; none reaches Audi", right); ack(o, got); got.clear();
+        boolean pads = AppConnect.moved() && AppConnect.pad(0) && AppConnect.pad(1) && AppConnect.pad(4) && AppConnect.pad(2) && AppConnect.pad(3);
+        for (int i = 43; i <= 48; i++) pads &= AppConnect.pressed(key(i)) && AppConnect.released(key(i));
+        ok("open: touchpad, its number fields and sideways moves do not reach Audi's screen", pads && got.size() == 0);
+        AppConnect.pad(1); AppConnect.close(); ok("touch begun with us, ended after closing: not Audi's; the next one is", AppConnect.pad(2) && !AppConnect.pad(1) && !AppConnect.pad(2));
+        ack(o, got); say(o, "status phone=1 open=0"); Thread.sleep(120); ok("closed: the four buttons are Audi's", !AppConnect.pressed(key(9)) && !AppConnect.pressed(key(11)) && !AppConnect.pressed(key(10)) && !AppConnect.pressed(key(12)));
+        say(o, "status phone=1 open=1"); Thread.sleep(150);
+        AppConnect.close(); Thread.sleep(100); ack(o, got); got.clear(); ok("drive case: closed here, MEDIA pressed: the key is Audi's", !AppConnect.pressed(key(1)));
+        Thread.sleep(100); ok("  and 'hide' is sent once more", count(got, "hide") == 1); ack(o, got); say(o, "status phone=1 open=1"); Thread.sleep(100);
+        got.clear(); for (int i = 0; i < 6; i++) { AppConnect.contextStart(0, 0); AppConnect.contextEnd(0, 0); }
+        long t0 = System.currentTimeMillis(); AppConnect.pressed(key(17)); Thread.sleep(1100); long at = when(got, "ok") - t0;
+        ok("button during 6 screen changes of Audi: sent after " + at + " ms", at >= 0 && at < 60); ok("the 6 changes became " + count(got, "again") + " 'again'", count(got, "again") == 2);
+        long worst = 0; for (int i = 0; i < 20; i++) { got.clear(); long q = System.currentTimeMillis(); AppConnect.pressed(key(17)); Thread.sleep(37); long w = when(got, "ok") - q; if (w < 0) w = 999; if (w > worst) worst = w; }
+        ok("20 quick presses: slowest sent after " + worst + " ms", worst < 40);
+        ack(o, got); got.clear(); AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 16, 1, 1, 0)); AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 16, 1, 1, 0)); Thread.sleep(150);
+        ok("volume wheel: Audi's, and we step back once", count(got, "yield") == 1); ack(o, got); Thread.sleep(100);
+        AppConnect.pressed(key(17)); Thread.sleep(3500); ok("no answer for 3.5 s: still ours", AppConnect.pressed(key(17))); Thread.sleep(800);
+        ok("no answer for 4.3 s: buttons are Audi's again", !AppConnect.pressed(key(17)) && !AppConnect.isOpen() && !turn(0));
+        s.close(); ss.close(); Thread.sleep(300);
+    }
+    static void say(OutputStream o, String l) throws IOException { o.write((l + "\n").getBytes()); o.flush(); }
+    static void ack(OutputStream o, java.util.Vector g) throws Exception { String l = null; for (int i = 0; i < g.size(); i++) { String x = (String) g.get(i); if (x.indexOf(" seq ") > 0) l = x.substring(x.indexOf(" seq ") + 1); } if (l != null) say(o, l); Thread.sleep(50); }
+    static boolean seen(java.util.Vector g, String l) { return count(g, l) > 0; }
+    static int count(java.util.Vector g, String l) { int n = 0; for (int i = 0; i < g.size(); i++) if (((String) g.get(i)).endsWith(" " + l)) n++; return n; }
+    static long when(java.util.Vector g, String l) { for (int i = 0; i < g.size(); i++) { String x = (String) g.get(i); if (x.endsWith(" " + l)) return Long.parseLong(x.substring(0, x.indexOf(' '))); } return -1; }
+    static String log(File f) throws Exception { RandomAccessFile r = new RandomAccessFile(f, "r"); byte[] b = new byte[(int) r.length()]; r.readFully(b); r.close(); return new String(b); }
+
+    public static void main(String[] a) throws Exception {
+        ok("Audi's KeyEvent keeps the key number", code(17) == 17 && new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0).getKeyCode() == 17 && new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0).getDirection() == 1);
+        ok("program not running: keys stay Audi's", !press(17) && !turn(0) && !press(15));
+        AppConnect.open(); ok("program not running: App-Connect does not open", !AppConnect.isOpen());
+        File cfg = new File("aa.conf"), out = new File("aa-hu.txt"); cfg.delete();
+        Process p = new ProcessBuilder(a[0], "--no-usb", "--loop", "--cert", new File(new File(a[0]).getParentFile(), "certs/jvc").getPath(), "--capture", ".", "--settings", cfg.getPath()).redirectErrorStream(true).redirectOutput(out).start();
+        try {
+            for (int i = 0; i < 60 && !AppConnect.isConnected(); i++) Thread.sleep(200);
+            ok("connects by itself", AppConnect.isConnected());
+            ok("closed: keys stay Audi's", !press(17) && !turn(1) && !press(9));
+            AppConnect.sourceSelected(21413, 0); ok("Jukebox row does not open it", !AppConnect.isOpen());
+            AppConnect.sourceSelected(21413, 1); Thread.sleep(400); ok("App-Connect row opens it", AppConnect.isOpen());
+            ok("knob press is ours (Setup)", press(17) && AppConnect.released(key(17)) && !AppConnect.released(key(17)));
+            ok("knob press switches the setting", press(17)); Thread.sleep(300);
+            ok("setting saved: autostart off", log(cfg).indexOf("autostart=0") >= 0);
+            ok("knob turn is ours", turn(0)); Thread.sleep(300);
+            ok("volume is Audi's", !press(16) && AppConnect.isOpen());
+            AppConnect.contextStart(3, 0); AppConnect.contextEnd(3, 0); Thread.sleep(300);
+            ok("camera: keys are Audi's", !press(17) && !turn(0)); ok("camera: program is told", log(out).indexOf("reversing camera on") >= 0 && new File("aacover").exists());
+            AppConnect.contextStart(0, 0); AppConnect.contextEnd(0, 0); Thread.sleep(900);
+            ok("after the camera: open again", AppConnect.isOpen() && turn(0) && !new File("aacover").exists());
+            AppConnect.contextStart(3, 1); ok("other display does not count", turn(0));
+            AppConnect.contextStart(3, 3); AppConnect.contextEnd(3, 3); AppConnect.contextStart(0, 0); AppConnect.contextEnd(0, 0); Thread.sleep(300);
+            ok("camera on terminal 3: a change on terminal 0 does not end it", !turn(0));
+            AppConnect.contextStart(0, 3); AppConnect.contextEnd(0, 3); Thread.sleep(900); ok("camera on terminal 3 ends", turn(0) && !new File("aacover").exists());
+            ok("BACK closes and is ours", press(15) && AppConnect.released(key(15)) && !AppConnect.isOpen()); ok("then BACK is Audi's", !press(15));
+            AppConnect.open(); Thread.sleep(300); ok("MEDIA closes and is Audi's", !press(2) && !AppConnect.isOpen());
+            AppConnect.open(); Thread.sleep(300);
+        } finally { p.destroy(); p.waitFor(); }
+        Thread.sleep(500); ok("closed: the touchpad and the knob's sideways move are Audi's", !AppConnect.moved() && !AppConnect.pad(0) && !AppConnect.pad(1) && !AppConnect.pad(4) && !AppConnect.pad(2) && !AppConnect.pad(3) && !AppConnect.pressed(key(43)));
+        ok("program died: keys are Audi's", !AppConnect.isOpen() && !press(17));
+
+        fake();
+
+        String[] files = { "mainGroups7.wlc", "mainGroupsNoNav.wlc" };
+        Constructor k = Tile.class.getDeclaredConstructor(); k.setAccessible(true); AbstractButtonWidget[] b = new AbstractButtonWidget[12];
+        for (int i = 0; i < 12; i++) b[i] = i == 11 ? (AbstractButtonWidget) k.newInstance() : new ButtonWidget(58, 132, 75, 50);
+        for (int i = 0; i < 2; i++) {
+            ObjectInputStream in = new ObjectInputStream(new FileInputStream(new File(a[1], files[i]))); WizardLayoutConfiguration c = (WizardLayoutConfiguration) in.readObject(); in.close();
+            int[] before = c.getButtonPositions(); c.initialize(684, b, false); c.initialize(684, b, false); int[] after = c.getButtonPositions(); boolean same = true;
+            int[] v = { 4, 2, 1, 0, 11, 10, 8, 7, 5 }, wd = { 71, 38, 74, 69, 75, 65, 65, 47, 84, 69, 69, 74 }, hg = { 53, 75, 47, 65, 47, 66, 66, 63, 71, 43, 65, 47 };
+            for (int j = 0; j < 9; j++) { int q = v[j], r = v[(j + 1) % 9]; double dx = after[2 * q] + wd[q] / 2.0 - after[2 * r] - wd[r] / 2.0, dy = after[2 * q + 1] + hg[q] / 2.0 - after[2 * r + 1] - hg[r] / 2.0, g = Math.sqrt(dx * dx + dy * dy); same &= g > 115 && g < (q == 11 ? 172 : 136); }
+            for (int j = 0; j < 12; j++) same &= after[2 * j] >= 58 && after[2 * j] + wd[j] <= 742;
+            float[] h = c.getHighlightPositions(); same &= h[0] < h[11] && h[11] < h[10];
+            ok(files[i] + ": nine gaps, inside the ring", same && after.length == 24 && c.getHighlightPositions().length == 12 && c.getHighlightFigureBaseWidths().length == 12 && c.getNumberOfItems() == 12);
+        }
+        ok("name: ours for our id only", "App connect".equals(Tile.text(Tile.TEXT_ID)) && Tile.text(7121) == null);
+        ok("Audi's text factory has the hook", Class.forName("de.audi.tghu.system.hmi.d4.SystemScreenFactory", false, AppConnectTest.class.getClassLoader()).getDeclaredMethod("getText", new Class[] { int.class }) != null);
+        System.exit(bad == 0 ? 0 : 1);
+    }
+}

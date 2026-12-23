@@ -1,0 +1,37 @@
+# keys and certificates
+certs/
+keys/
+*.key
+*.crt
+*.pem
+*ed25519*
+known_hosts
+# Audi / QNX files and anything built from them
+work/
+out/
+tester/cards/
+tester/downloads/
+menu-install/
+card1/
+card2/
+*.jar
+*.jxe
+*.class
+*.ifs
+*.efs
+*.bin
+*.esd
+*.elf
+*.so*
+# recordings, photos, logs
+*.h264
+*.mp4
+*.pcm
+*.wav
+*.jpg
+*.png
+*.log
+capture/
+logs/
+__pycache__/
+.venv/

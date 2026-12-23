@@ -1,0 +1,89 @@
+/* aa-hu: Android Auto head unit for the Audi MMI 3G+ (QNX 6.3.2, SH4) and, for tests, the PC.
+ * Personal-use project. Ported from the working Python prototype (aa-carplay/pc/hu.py); message
+ * layout as in the BMW CIC project's libcicaa (PolyForm Noncommercial 1.0.0) and aasdk/openauto.
+ * C99 that the QNX 6.3.2 gcc 3.3.5 accepts; single-threaded main loop. */
+#ifndef AA_H
+#define AA_H
+#include <stddef.h>
+#include <stdint.h>
+
+/* ---- logging ---- */
+void aa_log(const char *fmt, ...);
+double aa_uptime(void);                 /* seconds since start */
+uint64_t aa_mono_us(void);
+
+/* ---- transport (USB accessory bulk pipes, or TCP) ---- */
+typedef struct aa_transport {
+    void *ctx;
+    int (*send)(void *ctx, const unsigned char *b, int n);              /* n or <0 */
+    int (*recv)(void *ctx, unsigned char *b, int n, int timeout_ms);    /* >0 bytes, 0 timeout, <0 gone */
+    void (*close)(void *ctx);
+} aa_transport_t;
+
+/* USB: wait up to wait_s for a phone, switch it to accessory mode, open the bulk pipes.
+ * 0 ok, -1 no phone/timeout, -2 accessory present but unusable. */
+int aa_usb_open(aa_transport_t *t, int wait_s);
+/* 1: a phone found in accessory mode gets a USB reset (like unplugging it) instead of only the AOA restart */
+extern int aa_usb_hard;
+/* 'a' accessory, 'n' normal phone, 0 none (for the replug wait) */
+int aa_usb_state(void);
+/* called about ten times a second while waiting for a phone, so commands are answered then too (may be NULL) */
+extern int (*aa_idle)(void);            /* 1 = quit wanted */
+int aa_nap(double seconds);
+/* 1 = keep the phone connected but let it send no pictures (App-Connect is not on the screen) */
+extern void (*aa_exit)(void);
+extern volatile int aa_hidden;
+void aa_night(int on);                  /* dark or light map; may come before a session */
+
+/* ---- protobuf writer / reader ---- */
+typedef struct { unsigned char b[4096]; size_t n; } pb_t;
+void pb_init(pb_t *p);
+void pb_var(pb_t *p, uint64_t v);
+void pb_u(pb_t *p, int field, uint64_t v);
+void pb_s32(pb_t *p, int field, int32_t v);
+void pb_bytes(pb_t *p, int field, const void *d, size_t n);
+void pb_str(pb_t *p, int field, const char *s);
+void pb_msg(pb_t *p, int field, const pb_t *m);
+/* first varint value of field; returns 1 if found */
+int pb_get_u(const unsigned char *d, size_t n, int field, uint64_t *out);
+
+/* ---- link: frames + TLS ---- */
+enum { CH_CONTROL = 0, CH_INPUT = 1, CH_SENSOR = 2, CH_VIDEO = 3, CH_MEDIA = 4, CH_SPEECH = 5,
+       CH_SYSTEM = 6, CH_MIC = 7, CH_MAX = 8 };
+enum { F_FIRST = 1, F_LAST = 2, F_COMPLETE = 3, F_CONTROL = 4, F_ENC = 8 };
+
+typedef struct aa_msg { int ch, flags, id; const unsigned char *body; size_t n; } aa_msg_t;
+
+int aa_link_init(aa_transport_t *t);
+void aa_link_free(void);
+int aa_send(int ch, int msgid, const void *body, size_t n, int control);   /* 0 ok */
+/* next complete message within timeout_ms: 1 got, 0 timeout, <0 error/gone */
+int aa_recv(aa_msg_t *m, int timeout_ms);
+/* TLS (head unit = client). crt/key are PEM files. 0 ok */
+int aa_tls_handshake(const char *crt_path, const char *key_path);
+void aa_tls_on(void);                    /* after AUTH_COMPLETE: frames are encrypted */
+
+/* ---- outputs / inputs ---- */
+#define MIC_CHUNK 1024          /* 512 samples = 32 ms of 16 kHz mono S16LE */
+typedef struct aa_sinks {
+    void (*video)(const unsigned char *h264, size_t n);
+    void (*audio)(int ch, const unsigned char *pcm, size_t n);
+    void (*audio_state)(int ch, int on);           /* a piece of sound begins / has been sent completely (may be NULL) */
+    int (*mic_open)(void);                         /* 0 = microphone available and started */
+    int (*mic_chunk)(unsigned char *out);          /* 1 = one MIC_CHUNK copied (non-blocking) */
+    void (*mic_close)(void);
+} aa_sinks_t;
+
+/* ---- session ---- */
+typedef struct aa_opts {
+    const char *crt, *key;
+    int margin_w, margin_h, dpi;
+    int res;                 /* picture format asked for: 0/1 = 800x480, 2 = 1280x720 (margins count from that size) */
+    int par;                 /* pixel shape, width / height x 10000; 0 = square */
+    int unacked;             /* pictures the phone may send before we confirm one, 0 = 1 */
+    int seconds;                         /* stop after N s (tests), 0 = never */
+} aa_opts_t;
+/* one session on an open link; returns 0 clean end, 1 user quit, <0 error/phone gone */
+int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char *buf, size_t n));
+
+#endif

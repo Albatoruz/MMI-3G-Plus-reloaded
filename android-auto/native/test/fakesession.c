@@ -1,0 +1,64 @@
+/* PC test build of the whole aa-hu main program (test/viewtest.py): phone, screen and live file are played here.
+ * Phone present = a file "phone" in the working folder. The screen's history goes to layers.txt. */
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+#include <io.h>
+#include <windows.h>
+#include "../aa.h"
+#include "../lmfb.h"
+#include "../lmshow.h"
+#include "../livefile.h"
+int livefile_20min; int aa_usb_hard; volatile int aa_hidden; void (*aa_exit)(void);
+static unsigned buf[2][800 * 480]; static int params, pushed;
+static void note(const char *f, int a) { FILE *o = fopen("layers.txt", "a"); if (o) { fprintf(o, f, a); fclose(o); } }
+int lmfb_open(lmfb_t *f, int id, int w, int h, unsigned fl) { memset(f, 0, sizeof *f); f->b[0].px = (void *)buf[0]; f->b[1].px = (void *)buf[1]; f->b[0].stride = f->b[1].stride = w * 4; return 0; }
+int lmfb_flip(lmfb_t *f) { f->cur ^= 1; return 0; }
+void lmfb_close(lmfb_t *f) { }
+int lm_show(const int *l, int n) { if (n == 2) note(l[0] == 16 ? "aa-hu 16 %d\n" : "aa-hu ? %d\n", l[1]); else note("aa-hu %d\n", l[0]); return 0; }
+static int phone(void) { return !access("phone", 0); }
+static void gone(void *c) { }
+int aa_usb_open(aa_transport_t *t, int wait_s) { double e = aa_uptime() + wait_s; while (aa_uptime() < e) { if (phone()) { t->close = gone; return 0; } if (aa_nap(.05)) return -3; } return -3; }
+void aa_night(int on) { aa_log("fake: phone gets night %d", on); }
+int aa_usb_state(void) { return phone(); }
+int aa_link_init(aa_transport_t *t) { return 0; }
+void aa_link_free(void) { }
+int livefile_start(const char *p, int w, int h, int f, int l, void (*log)(const char *, ...)) { return 0; }
+void livefile_push(const unsigned char *d, int n) { params = 1; pushed++; }
+void livefile_session(void) { params = 0; }
+int livefile_ready(void) { return params; }
+int livefile_want_key(void) { return 0; }
+void livefile_stop(void) { }
+int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll)(char *, size_t))
+{
+    static unsigned char v[900000]; char c[64]; int n = 0, at = 0, run = !aa_hidden, k = 0; FILE *f = fopen("video.h264", "rb");
+    if (f) { n = (int)fread(v, 1, sizeof v, f); fclose(f); }
+    aa_log("fake: session, pictures %s", run ? "on" : "off");
+    while (phone()) {
+        {   static int left; static short w[320]; static int q; FILE *g = fopen("speak", "r"); int i;       /* "N": N ms of a rising count */
+            if (g) { if (fscanf(g, "%d", &left) != 1) left = 0; fclose(g); remove("speak"); if (left) { s->audio_state(5, 1); q = 0; } }
+            for (i = 0; left > 0 && i < 2; i++) { int j; for (j = 0; j < 320; j++) w[j] = (short)++q; s->audio(5, (unsigned char *)w, 640); left -= 20; if (left <= 0) s->audio_state(5, 0); }
+        }
+        {   static int on; int want = !access("listen", 0); unsigned char m[MIC_CHUNK];          /* file "listen" = the assistant listens */
+            if (want && !on) { int e = s->mic_open(); on = 1; aa_log("fake: microphone %s", e ? "refused" : "open"); }
+            if (on && !want) { s->mic_close(); on = 0; aa_log("fake: microphone closed"); }
+            while (on && s->mic_chunk(m)) { FILE *g = fopen("said.pcm", "ab"); fwrite(m, 1, sizeof m, g); fclose(g); }
+        }
+        while (poll(c, sizeof c)) {
+            aa_log("fake: phone gets %s", c);
+            if (!strcmp(c, "quit")) return 1;
+            if (!strcmp(c, "pause")) run = 0;
+            if (!strcmp(c, "refresh") && !aa_hidden) { run = 1; at = 0; }
+        }
+        if (run && at < n) {                         /* one NAL unit; the parameter sets go together with the next one */
+            static unsigned char one[300000]; int e = at + 4, t = v[at + 4] & 31;
+            while (e + 4 < n && !(v[e] == 0 && v[e + 1] == 0 && v[e + 2] == 0 && v[e + 3] == 1 && (t = v[e + 4] & 31, 1))) e++;
+            if (e + 4 >= n) e = n;
+            if (e - at < (int)sizeof one) { memcpy(one, v + at, e - at); s->video(one, e - at); }
+            at = e; if (at >= n) at = 0;
+        }
+        if (++k % 100 == 0) aa_log("fake: %d pictures to the chip", pushed);
+        Sleep(20);
+    }
+    return -1;
+}

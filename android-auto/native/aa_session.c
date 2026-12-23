@@ -1,0 +1,323 @@
+/* One Android Auto session: version, TLS, service discovery, channels, video/audio, knob input.
+ * Same behaviour and log lines as aa-carplay/pc/hu.py (proven against a real phone). */
+#include <stdio.h>
+#include <string.h>
+#include "aa.h"
+
+enum { M_VER_REQ = 1, M_VER_RESP = 2, M_SSL = 3, M_AUTH = 4, M_SD_REQ = 5, M_SD_RESP = 6,
+       M_CH_OPEN_REQ = 7, M_CH_OPEN_RESP = 8, M_PING_REQ = 0x0b, M_PING_RESP = 0x0c,
+       M_NAV_FOCUS_REQ = 0x0d, M_NAV_FOCUS_RESP = 0x0e, M_SHUTDOWN_REQ = 0x0f, M_SHUTDOWN_RESP = 0x10,
+       M_VOICE = 0x11, M_AUDIO_FOCUS_REQ = 0x12, M_AUDIO_FOCUS_RESP = 0x13 };
+enum { AV_MEDIA_TS = 0x0000, AV_MEDIA = 0x0001, AV_SETUP_REQ = 0x8000, AV_START = 0x8001, AV_STOP = 0x8002,
+       AV_SETUP_RESP = 0x8003, AV_ACK = 0x8004, MIC_REQ = 0x8005, MIC_RESP = 0x8006,
+       AV_FOCUS_REQ = 0x8007, AV_FOCUS_IND = 0x8008,
+       SENSOR_START_REQ = 0x8001, SENSOR_START_RESP = 0x8002, SENSOR_EVENT = 0x8003,
+       INPUT_EVENT = 0x8001, INPUT_BINDING_REQ = 0x8002, INPUT_BINDING_RESP = 0x8003 };
+enum { KEY_HOME = 3, KEY_BACK = 4, KEY_UP = 19, KEY_DOWN = 20, KEY_LEFT = 21, KEY_RIGHT = 22,
+       KEY_CENTER = 23, KEY_SEARCH = 84, KEY_PLAYPAUSE = 85, KEY_NEXT = 87, KEY_PREV = 88,
+       KEY_ROTARY = 65536 };
+
+static const aa_opts_t *O;
+static const aa_sinks_t *S;
+static unsigned sess_id[CH_MAX];
+static unsigned long vmsgs, vbytes;
+static double t0;
+static int ended;
+static int mic_on, mic_unacked, mic_max_unacked = 2;
+static unsigned long mic_sent;
+
+static int send_pb(int ch, int id, const pb_t *p) { return aa_send(ch, id, p->b, p->n, 0); }
+
+static void sd_response(void)
+{
+    pb_t sd, ch, sub, cfg, item, ins, ui;
+    static const unsigned keys[] = {3, 4, 19, 20, 21, 22, 23, 65536, 84, 85, 87, 88, 126, 127};
+    unsigned i;
+    pb_init(&sd);
+    /* sensors: DRIVING_STATUS (13), NIGHT_MODE (10) */
+    pb_init(&ch); pb_init(&sub); pb_init(&item);
+    pb_u(&item, 1, 13); pb_msg(&sub, 1, &item);
+    pb_init(&item); pb_u(&item, 1, 10); pb_msg(&sub, 1, &item);
+    pb_u(&ch, 1, CH_SENSOR); pb_msg(&ch, 2, &sub); pb_msg(&sd, 1, &ch);
+    /* video: 800x480 (1), 30 fps (2), margins, dpi, UI area in the top-left corner */
+    pb_init(&ch); pb_init(&sub); pb_init(&cfg); pb_init(&ins); pb_init(&ui);
+    pb_u(&cfg, 1, O->res == 2 ? 2 : 1); pb_u(&cfg, 2, 2); pb_u(&cfg, 3, (unsigned)O->margin_w); pb_u(&cfg, 4, (unsigned)O->margin_h);
+    pb_u(&cfg, 5, (unsigned)O->dpi);
+    if (O->par) pb_u(&cfg, 8, (unsigned)O->par);        /* pixel_aspect_ratio_e4 */
+    pb_u(&ins, 2, (unsigned)O->margin_h); pb_u(&ins, 4, (unsigned)O->margin_w);
+    pb_msg(&ui, 1, &ins); pb_msg(&cfg, 11, &ui);
+    pb_u(&sub, 1, 3); pb_msg(&sub, 4, &cfg); pb_u(&sub, 5, 1);
+    pb_u(&ch, 1, CH_VIDEO); pb_msg(&ch, 3, &sub); pb_msg(&sd, 1, &ch);
+    /* input: rotary + DPAD + media keys, no touch screen */
+    pb_init(&ch); pb_init(&sub);
+    for (i = 0; i < sizeof keys / sizeof keys[0]; ++i) pb_u(&sub, 1, keys[i]);
+    pb_u(&ch, 1, CH_INPUT); pb_msg(&ch, 4, &sub); pb_msg(&sd, 1, &ch);
+    /* audio over USB: speech (prompts, assistant voice) + system sounds, 16 kHz mono PCM.
+     * The phone refuses a head unit without them (2026-12-22). Music stays on Bluetooth. */
+    for (i = 0; i < 2; ++i) {
+        pb_init(&ch); pb_init(&sub); pb_init(&cfg);
+        pb_u(&cfg, 1, 16000); pb_u(&cfg, 2, 16); pb_u(&cfg, 3, 1);
+        pb_u(&sub, 1, 1); pb_u(&sub, 2, i == 0 ? 1 : 2); pb_msg(&sub, 3, &cfg); pb_u(&sub, 5, 1);
+        pb_u(&ch, 1, i == 0 ? CH_SPEECH : CH_SYSTEM); pb_msg(&ch, 3, &sub); pb_msg(&sd, 1, &ch);
+    }
+    /* microphone descriptor (requests refused in this first native version) */
+    pb_init(&ch); pb_init(&sub); pb_init(&cfg);
+    pb_u(&cfg, 1, 16000); pb_u(&cfg, 2, 16); pb_u(&cfg, 3, 1);
+    pb_u(&sub, 1, 1); pb_msg(&sub, 2, &cfg); pb_u(&sub, 3, 1);
+    pb_u(&ch, 1, CH_MIC); pb_msg(&ch, 5, &sub); pb_msg(&sd, 1, &ch);
+    pb_str(&sd, 2, "MMI3G"); pb_str(&sd, 3, "A8 D4"); pb_str(&sd, 4, "2011"); pb_str(&sd, 5, "0000000001");
+    pb_u(&sd, 6, 0);
+    pb_str(&sd, 7, "MMI lab"); pb_str(&sd, 8, "aa-hu native"); pb_str(&sd, 9, "1"); pb_str(&sd, 10, "0.1");
+    pb_u(&sd, 11, 0); pb_u(&sd, 12, 0);
+    send_pb(CH_CONTROL, M_SD_RESP, &sd);
+    aa_log("tx SERVICE_DISCOVERY_RESPONSE %u bytes (margins %dx%d -> UI %dx%d, dpi %d, pixel shape %d)", (unsigned)sd.n,
+           O->margin_w, O->margin_h, (O->res == 2 ? 1280 : 800) - O->margin_w, (O->res == 2 ? 720 : 480) - O->margin_h, O->dpi, O->par);
+}
+
+volatile int aa_hidden;
+void (*aa_exit)(void);
+static void focus(int mode) { pb_t p; pb_init(&p); pb_u(&p, 1, (unsigned)mode); pb_u(&p, 2, 0); send_pb(CH_VIDEO, AV_FOCUS_IND, &p); }
+
+static void sensor_events(void)
+{
+    pb_t ev, s; pb_init(&ev); pb_init(&s);
+    pb_u(&s, 1, 0); pb_msg(&ev, 13, &s);
+    send_pb(CH_SENSOR, SENSOR_EVENT, &ev);
+    aa_log("tx sensor event: driving status unrestricted (parked)");
+}
+
+static int night, running;
+static void night_event(void)
+{
+    pb_t ev, s; pb_init(&ev); pb_init(&s);
+    pb_u(&s, 1, (unsigned)night); pb_msg(&ev, 10, &s);
+    send_pb(CH_SENSOR, SENSOR_EVENT, &ev);
+    aa_log("tx sensor event: %s", night ? "night" : "day");
+}
+void aa_night(int on)
+{
+    on = !!on;
+    if (on == night) return;
+    night = on;
+    if (running) night_event();
+}
+
+static void send_key(int code)
+{
+    int down;
+    for (down = 1; down >= 0; --down) {
+        pb_t ev, outer, key;
+        pb_init(&ev); pb_init(&outer); pb_init(&key);
+        pb_u(&ev, 1, (uint32_t)(aa_mono_us() & 0xffffffffu));
+        pb_u(&key, 1, (unsigned)code); pb_u(&key, 2, (unsigned)down); pb_u(&key, 3, 0); pb_u(&key, 4, 0);
+        pb_msg(&outer, 1, &key); pb_msg(&ev, 4, &outer);
+        send_pb(CH_INPUT, INPUT_EVENT, &ev);
+    }
+}
+
+static void send_rotary(int delta)
+{
+    pb_t ev, outer, rel;
+    pb_init(&ev); pb_init(&outer); pb_init(&rel);
+    pb_u(&ev, 1, (uint32_t)(aa_mono_us() & 0xffffffffu));
+    pb_u(&rel, 1, KEY_ROTARY); pb_s32(&rel, 2, delta);
+    pb_msg(&outer, 1, &rel); pb_msg(&ev, 6, &outer);
+    send_pb(CH_INPUT, INPUT_EVENT, &ev);
+}
+
+/* returns 1 when the user asked to quit */
+static int command(const char *c)
+{
+    static const struct { const char *name; int key; } k[] = {
+        {"up", KEY_UP}, {"down", KEY_DOWN}, {"ok", KEY_CENTER}, {"back", KEY_BACK}, {"home", KEY_HOME},
+        {"play", KEY_PLAYPAUSE}, {"next", KEY_NEXT}, {"prev", KEY_PREV}, {"search", KEY_SEARCH},
+        {"dleft", KEY_LEFT}, {"dright", KEY_RIGHT}};
+    unsigned i;
+    if (!*c) return 0;
+    if (!strcmp(c, "quit")) {
+        pb_t p; pb_init(&p); pb_u(&p, 1, 1);
+        send_pb(CH_CONTROL, M_SHUTDOWN_REQ, &p);
+        aa_log("tx SHUTDOWN_REQUEST (quit)");
+        return 1;
+    }
+    if (!strcmp(c, "refresh")) { if (aa_hidden) return 0; focus(2); focus(1); aa_log("video refresh: focus native -> projected"); return 0; }
+    if (!strcmp(c, "pause")) { focus(2); aa_log("pictures paused"); return 0; }
+    if (!strcmp(c, "left") || !strcmp(c, "right")) { send_rotary(!strcmp(c, "left") ? -1 : 1); aa_log("input %s", c); return 0; }
+    for (i = 0; i < sizeof k / sizeof k[0]; ++i)
+        if (!strcmp(c, k[i].name)) { send_key(k[i].key); aa_log("input %s", c); return 0; }
+    aa_log("unknown command '%s'", c);
+    return 0;
+}
+
+static void av(const aa_msg_t *m)
+{
+    pb_t r; uint64_t v;
+    pb_init(&r);
+    switch (m->id) {
+    case AV_SETUP_REQ:      /* sound: the phone may send 8 pieces ahead. With 1 it waited for our answer after each, and a prompt had holes (2026-12-23) */
+        pb_u(&r, 1, 2); pb_u(&r, 2, m->ch != CH_VIDEO ? 8 : O->unacked > 0 ? (unsigned)O->unacked : 1); pb_u(&r, 3, 0);
+        send_pb(m->ch, AV_SETUP_RESP, &r);
+        aa_log("ch %d setup answered", m->ch);
+        if (m->ch == CH_VIDEO) { focus(aa_hidden ? 2 : 1); aa_log("video focus: %s", aa_hidden ? "hidden, no pictures" : "projected"); }
+        break;
+    case AV_START:
+        sess_id[m->ch] = pb_get_u(m->body, m->n, 1, &v) ? (unsigned)v : 0;
+        aa_log("ch %d start, session %u", m->ch, sess_id[m->ch]);
+        if (m->ch != CH_VIDEO && S->audio_state) S->audio_state(m->ch, 1);
+        break;
+    case AV_STOP:
+        aa_log("ch %d stop", m->ch);
+        if (m->ch != CH_VIDEO && S->audio_state) S->audio_state(m->ch, 0);
+        break;
+    case AV_FOCUS_REQ:
+        v = 1; pb_get_u(m->body, m->n, 2, &v);
+        focus(v == 2 || aa_hidden ? 2 : 1);
+        aa_log("video focus request mode %u", (unsigned)v);
+        if (v == 2 && !aa_hidden && aa_exit) aa_exit();      /* the exit button in Android Auto: back to the car's menu */
+        break;
+    case AV_MEDIA: case AV_MEDIA_TS: {
+        const unsigned char *d = m->body; size_t n = m->n;
+        if (m->id == AV_MEDIA_TS) { if (n < 8) break; d += 8; n -= 8; }
+        if (m->ch == CH_VIDEO) {
+            ++vmsgs; vbytes += (unsigned long)n;
+            if (vmsgs <= 3) aa_log("video msg %lu id=%d len=%u", vmsgs, m->id, (unsigned)n);
+            if (vmsgs % 150 == 0) aa_log("video %lu msgs, %.1f MB, %.0f kbit/s avg", vmsgs, vbytes / 1e6,
+                                          vbytes * 8 / 1000.0 / (aa_uptime() - t0 > 1 ? aa_uptime() - t0 : 1));
+            if (S->video) S->video(d, n);
+        } else if (S->audio) S->audio(m->ch, d, n);
+        pb_u(&r, 1, sess_id[m->ch]); pb_u(&r, 2, 1);
+        send_pb(m->ch, AV_ACK, &r);
+        break; }
+    default:
+        break;
+    }
+}
+
+/* returns 0 to go on, 1 to end the session */
+static int handle(const aa_msg_t *m)
+{
+    pb_t r; uint64_t v;
+    pb_init(&r);
+    if (!((m->id == AV_MEDIA || m->id == AV_MEDIA_TS) && m->ch >= CH_VIDEO && m->ch <= CH_SYSTEM))
+        aa_log("rx ch=%d fl=0x%02x msg=0x%04x len=%u", m->ch, m->flags, m->id, (unsigned)m->n);
+    if ((m->flags & F_CONTROL) && m->id == M_CH_OPEN_REQ) {
+        pb_u(&r, 1, 0);
+        aa_send(m->ch, M_CH_OPEN_RESP, r.b, r.n, 1);
+        aa_log("channel %d opened", m->ch);
+        if (m->ch == CH_SENSOR) sensor_events();
+        return 0;
+    }
+    if (m->ch == CH_CONTROL) {
+        switch (m->id) {
+        case M_SD_REQ: sd_response(); break;
+        case M_PING_REQ:
+            v = 0; pb_get_u(m->body, m->n, 1, &v); pb_u(&r, 1, v); send_pb(0, M_PING_RESP, &r); break;
+        case M_AUDIO_FOCUS_REQ: {
+            unsigned req, st;
+            v = 1; pb_get_u(m->body, m->n, 1, &v); req = (unsigned)v;
+            st = req == 4 ? 3 : req == 3 ? 7 : req;
+            pb_u(&r, 1, st); send_pb(0, M_AUDIO_FOCUS_RESP, &r);
+            aa_log("audio focus request %u -> state %u", req, st);
+            break; }
+        case M_NAV_FOCUS_REQ: pb_u(&r, 1, 2); send_pb(0, M_NAV_FOCUS_RESP, &r); break;
+        case M_VOICE: v = 0; pb_get_u(m->body, m->n, 1, &v);
+            aa_log("voice session %s", v == 1 ? "start (assistant)" : v == 2 ? "end" : "?"); break;
+        case M_SHUTDOWN_REQ: aa_send(0, M_SHUTDOWN_RESP, 0, 0, 0); aa_log("phone requested shutdown"); ended = 1; return 1;
+        case M_SHUTDOWN_RESP: aa_log("phone confirmed shutdown"); ended = 1; return 1;
+        default: break;
+        }
+        return 0;
+    }
+    if (m->ch == CH_SENSOR && m->id == SENSOR_START_REQ) {
+        v = 13; pb_get_u(m->body, m->n, 1, &v);
+        pb_u(&r, 1, 0); send_pb(CH_SENSOR, SENSOR_START_RESP, &r);
+        if (v == 10) { running = 1; night_event(); } else sensor_events();
+        return 0;
+    }
+    if (m->ch == CH_INPUT && m->id == INPUT_BINDING_REQ) {
+        pb_u(&r, 1, 0); send_pb(CH_INPUT, INPUT_BINDING_RESP, &r); aa_log("input binding accepted"); return 0;
+    }
+    if (m->ch == CH_MIC && m->id == MIC_REQ) {
+        /* MicrophoneRequest {1 open, 4 max_unacked}; answer {1 session 0, 2 status 0 OK / 1 refused} */
+        uint64_t open = 0, mx = 2;
+        pb_get_u(m->body, m->n, 1, &open);
+        pb_get_u(m->body, m->n, 4, &mx);
+        mic_max_unacked = mx ? (int)mx : 1;
+        if (open) {
+            int ok = mic_on || (S->mic_open && S->mic_open() == 0);
+            pb_u(&r, 1, 0); pb_u(&r, 2, ok ? 0 : 1); send_pb(CH_MIC, MIC_RESP, &r);
+            if (ok && !mic_on) { mic_on = 1; mic_unacked = 0; mic_sent = 0; }
+            aa_log(ok ? "microphone OPEN by the phone (assistant listening), max_unacked %d"
+                      : "microphone request refused (no microphone helper)", mic_max_unacked);
+        } else {
+            if (mic_on && S->mic_close) S->mic_close();
+            if (mic_on) aa_log("microphone closed by the phone: %lu chunks = %.1f s sent", mic_sent, mic_sent * 0.032);
+            mic_on = 0;
+            pb_u(&r, 1, 0); pb_u(&r, 2, 0); send_pb(CH_MIC, MIC_RESP, &r);
+        }
+        return 0;
+    }
+    if (m->ch == CH_MIC && m->id == AV_ACK) { if (mic_unacked > 0) --mic_unacked; return 0; }
+    if (m->ch >= CH_VIDEO && m->ch <= CH_SYSTEM) av(m);
+    return 0;
+}
+
+/* microphone audio to the phone: msg 0x0000 = 8-byte BE timestamp (us) + 1024 bytes PCM */
+static void pump_mic(void)
+{
+    unsigned char b[8 + MIC_CHUNK];
+    while (mic_on && S->mic_chunk && S->mic_chunk(b + 8)) {
+        uint64_t ts = aa_mono_us();
+        int i;
+        if (mic_unacked >= mic_max_unacked + 4) continue;      /* phone behind: drop old audio */
+        for (i = 0; i < 8; ++i) b[i] = (unsigned char)(ts >> (56 - 8 * i));
+        aa_send(CH_MIC, AV_MEDIA_TS, b, sizeof b, 0);
+        ++mic_unacked; ++mic_sent;
+    }
+}
+
+int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char *buf, size_t n))
+{
+    unsigned char vb[4] = {0, 1, 0, 1};
+    aa_msg_t m;
+    int r, quit = 0;
+    double last;
+    O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0;
+    memset(sess_id, 0, sizeof sess_id);
+    /* 1. version */
+    if (aa_send(CH_CONTROL, M_VER_REQ, vb, 4, 0)) { aa_log("send version failed"); return -1; }
+    r = aa_recv(&m, 5000);
+    if (r != 1 || m.id != M_VER_RESP || m.n < 6) { aa_log("no VERSION_RESPONSE (%d)", r); return -1; }
+    aa_log("VERSION_RESPONSE %d.%d status=%d", (m.body[0] << 8) | m.body[1], (m.body[2] << 8) | m.body[3],
+           (m.body[4] << 8) | m.body[5]);
+    if ((m.body[4] << 8 | m.body[5]) != 0) return -1;
+    /* 2. TLS */
+    if (aa_tls_handshake(o->crt, o->key)) return -1;
+    /* 3. AUTH_COMPLETE in clear, then everything encrypted */
+    { pb_t p; pb_init(&p); pb_u(&p, 1, 0); send_pb(CH_CONTROL, M_AUTH, &p); }
+    aa_tls_on();
+    aa_log("tx AUTH_COMPLETE; session running");
+    last = aa_uptime();
+    while (!ended) {
+        char c[64];
+        while (poll_cmd && poll_cmd(c, sizeof c)) if (command(c)) quit = 1;
+        pump_mic();
+        r = aa_recv(&m, 20);
+        if (r < 0) {
+            if (mic_on && S->mic_close) S->mic_close();
+            mic_on = 0; aa_log("connection closed (unplugged or phone ended it) after %lu video messages", vmsgs); return quit ? 1 : -2; }
+        if (r == 1) { last = aa_uptime(); if (handle(&m)) break; }
+        if (aa_uptime() - last > 60) { aa_log("60 s without data from the phone"); return -3; }
+        if (o->seconds && aa_uptime() - t0 > o->seconds && !quit) {
+            aa_log("time limit %d s reached", o->seconds);
+            command("quit"); quit = 1;
+            {   double end = aa_uptime() + 3;
+                while (!ended && aa_uptime() < end && (r = aa_recv(&m, 100)) >= 0) if (r == 1) handle(&m); }
+            break;
+        }
+    }
+    if (mic_on && S->mic_close) S->mic_close();
+    mic_on = 0;
+    aa_log("session end: %lu video messages, %.1f MB%s", vmsgs, vbytes / 1e6, ended ? ", clean shutdown" : "");
+    return quit ? 1 : 0;
+}
