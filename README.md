@@ -13,7 +13,7 @@ Work in progress, tested on **one** car: Audi A8 D4, software `HN+R_EU_AU_K0942_
 
 Phones it was tested with: a Xiaomi and a Poco.
 
-Samsung: a Galaxy Z Flip6 worked. **A Galaxy S25 Ultra connected and Android Auto loaded, but the picture was glitchy**; the reason is not known yet.
+Samsung: a Galaxy Z Flip6 worked. **A Galaxy S25 Ultra connected and Android Auto loaded, but the picture was glitchy**. The reason is known, see "What does not work yet".
 
 > **If you bought this software, you have been scammed. It is non-commercial and free for everyone.**
 
@@ -37,7 +37,7 @@ In that one car. "Short" = seen working, but not yet proven over many drives.
 - **Not proven:** staying switched on after a night parked
 - **Fixed on the PC, not yet tried in the car:** the picture turning grey for a second, and gaps in the Waze voice
 - **No full install with these cards has been done in a car yet.** The one car was installed in another way; there, only the card's two small programs were tried (they work)
-- **Not every phone works:** on a Samsung Galaxy S25 Ultra the picture is glitchy. Please report which phone you used and what happened
+- **Not every phone works:** on a Samsung Galaxy S25 Ultra the picture is glitchy. Its full pictures (key frames) are 82 to 103 KB, but v0.3 Beta only has room for 80 KB each. They are thrown away and asked for again, over and over. A bigger limit is planned, not built yet. Other phones can have the same problem: look for `is too big` in the log, and please report which phone you used and what happened
 - Android Auto always believes the car is parked, also while driving
 - No system sounds; the assistant has no button of its own
 - **Apple CarPlay does not work yet.** It is planned for the future; no work on it has started
@@ -45,13 +45,14 @@ In that one car. "Short" = seen working, but not yet proven over many drives.
 - Other software versions and other cars are untested
 
 ## The plan
-1. Fewer dropouts: go on after a short USB error instead of starting again; prove the open points on longer drives
-2. A first test in a second car with the install and undo cards
-3. Tell Android Auto when the car is driving; a steering wheel button for the assistant
-4. Collect results from other software versions
-5. **Apple CarPlay**, once Android Auto is stable
-6. **Wireless Android Auto**: first find out whether the MMI's own Bluetooth and Wi-Fi are enough, or whether it needs an extra adapter. Not proven yet
-7. Later: other software versions, the map in the instrument cluster (only ideas so far)
+1. Room for bigger pictures, so that phones like the Galaxy S25 Ultra work
+2. Fewer dropouts: go on after a short USB error instead of starting again; prove the open points on longer drives
+3. A first test in a second car with the install and undo cards
+4. Tell Android Auto when the car is driving; a steering wheel button for the assistant
+5. Collect results from other software versions
+6. **Apple CarPlay**, once Android Auto is stable
+7. **Wireless Android Auto**: first find out whether the MMI's own Bluetooth and Wi-Fi are enough, or whether it needs an extra adapter. Not proven yet
+8. Later: other software versions, the map in the instrument cluster (only ideas so far)
 
 ## Warning
 **Android Auto thinks the car is parked, so it does not lock anything while you drive. Set everything up before you drive off.**
