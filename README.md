@@ -13,6 +13,8 @@ Work in progress, tested on **one** car: Audi A8 D4, software `HN+R_EU_AU_K0942_
 
 Phones it was tested with: a Xiaomi and a Poco.
 
+Samsung: a Galaxy Z Flip6 worked. **A Galaxy S25 Ultra did not work right**, the reason is not known yet.
+
 > **If you bought this software, you have been scammed. It is non-commercial and free for everyone.**
 
 ## What works
@@ -35,6 +37,7 @@ In that one car. "Short" = seen working, but not yet proven over many drives.
 - **Not proven:** staying switched on after a night parked
 - **Fixed on the PC, not yet tried in the car:** the picture turning grey for a second, and gaps in the Waze voice
 - **No full install with these cards has been done in a car yet.** The one car was installed in another way; there, only the card's two small programs were tried (they work)
+- **Not every phone works:** a Samsung Galaxy S25 Ultra did not work right. Please report which phone you used and what happened
 - Android Auto always believes the car is parked, also while driving
 - No system sounds; the assistant has no button of its own
 - **Apple CarPlay does not work yet.** It is planned for the future; no work on it has started
