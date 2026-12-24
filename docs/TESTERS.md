@@ -83,7 +83,7 @@ New in v0.4, **off** until you switch it on. The MMI offers Android Auto over it
 
 Switching it Off works the same way. USB works either way; while a wireless session runs, a phone on USB waits.
 
-Short sound cuts can happen: the phone shares one radio between Bluetooth and the car's 2.4 GHz Wi-Fi. Please report which phone you used.
+Please report which phone you used and how it went.
 
 ## Known problems
 See "What does not work yet" in the [README](../README.md). Android Auto always believes the car is parked.
