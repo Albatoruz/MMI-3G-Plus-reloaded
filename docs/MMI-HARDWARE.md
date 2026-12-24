@@ -19,7 +19,7 @@ Read from the unit's own logs over SSH on 2026-12-22, unless marked otherwise. S
 | Wi-Fi | Marvell 88W8688, 2.4 GHz only (802.11 b/g), as hotspot | firmware files |
 | Bluetooth | built in: calls, music, track info | in use; chip not identified |
 | Car network | MOST bus (sound, instrument cluster), CAN through the car interface | system log |
-| Apple chip | authentication chip for iPod/iPhone present | firmware files |
+| Apple chip | not confirmed: only iPod/iPhone software was found, not the authentication chip itself | firmware files |
 | Operating system | QNX 6.3.2, IBM J9 Java for the menus | system log |
 
 ## In everyday terms
