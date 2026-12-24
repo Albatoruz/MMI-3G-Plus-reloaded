@@ -9,7 +9,7 @@ int  fbs_want_key(void);                            /* 1 = ask the phone for a f
 void fbs_allow(int on);                             /* 0 = App-Connect is closed: pictures do not come to the front by themselves */
 void fbs_cover(int on);                             /* 1 = reversing camera is on: neither show nor hide anything */
 int  fbs_show(void);                                /* our picture on the screen (again, e.g. after reversing) */
-enum { PG_NONE = -1, PG_CONNECT, PG_SETUP, PG_START = 5 };         /* PG_SETUP + 2 * focused row + autostart */
+enum { PG_NONE = -1, PG_CONNECT, PG_SETUP, PG_START = 13, PG_CONNECT_W = 14 };     /* PG_SETUP + 4 * focused row + 2 * autostart + wireless */
 void fbs_pages(const char *file);                   /* before use: pages.bin (native/pages/make_pages.py) */
 int  fbs_page(int n);                               /* draw a page and bring it to the front. 0 = ok */
 void fbs_hide(void);                                /* Audi's menu */
@@ -18,6 +18,7 @@ int  fbs_ready(void);                               /* 1 = the layer still holds
 void fbs_tick(void);                                /* often, from the main loop: sign of life, processor share */
 void fbs_burst(void);                               /* a button for Android Auto: more processor time for a moment */
 void fbs_yield(void);                               /* a button for Audi: no priority over Audi's programs for a moment */
+void fbs_grace(int seconds);                        /* a phone connects: the encryption may block the main loop for seconds, the watchdog waits longer */
 int  fbs_rescued(void);                             /* 1 = the watchdog has brought Audi's menu back meanwhile (told once) */
 void fbs_left(void);                                /* another picture has taken the screen: nothing to hide any more */
 void fbs_decoder(int on);                           /* 0 = the video chip decodes: no raised priority for us (also before fbs_open) */

@@ -4,6 +4,22 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## 2026-12-24, v0.4 Beta
+**New**
+- **Wireless Android Auto** (works, tested in 1 car) through the car's own Bluetooth and Wi-Fi, no extra box: the MMI offers Android Auto over Bluetooth and hands the phone its Wi-Fi.
+  Starts by itself after the MMI starts (car: about 80 seconds after switching on). Music, Waze voice, assistant and reversing camera worked wirelessly (car, one phone).
+  The car's Wi-Fi must not be saved on the phone. Off until switched on on the Setup page ("Wireless Android Auto"), then the next MMI start uses it
+- While a wireless session runs, a phone on USB waits (car)
+- Room for bigger pictures by itself: a picture that does not fit raises the limit (up to 160 KB) and the setting is kept (PC; meant for the Galaxy S25 Ultra, not tried with it)
+
+**Fixed**
+- The phone paused its music every few seconds while wireless Android Auto ran: it kept knocking on Bluetooth. It now gets the full start again and stays quiet (car)
+- The video chip gets more time when the MMI is busy, and Android Auto goes back to the chip in the same session (PC; car: short drives)
+- Encryption is prepared when the program starts, so the first connection after switching on is not too slow for the phone (car)
+- A slow connection setup no longer counts as "stuck" (PC)
+
+**Tester tool:** knows the Bluetooth program `aa-bt`; the undo card removes it and the picture-size setting too.
+
 ## 2026-12-23, third version
 **New**
 - The assistant hears you through the car's own microphone (car, parked, one phone)

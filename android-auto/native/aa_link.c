@@ -78,12 +78,7 @@ int aa_link_init(aa_transport_t *t)
 
 void aa_link_free(void)
 {
-    if (tls_ready) {
-        mbedtls_ssl_free(&ssl); mbedtls_ssl_config_free(&cfg);
-        mbedtls_pk_free(&key); mbedtls_x509_crt_free(&crt);
-        mbedtls_ctr_drbg_free(&rng); mbedtls_entropy_free(&ent);
-        tls_ready = 0;
-    }
+    if (tls_ready) { mbedtls_ssl_free(&ssl); mbedtls_ssl_config_free(&cfg); tls_ready = 0; }    /* random source and certificate stay for the next session */
     enc = 0;
 }
 
@@ -187,6 +182,32 @@ static int verify_any(void *p, mbedtls_x509_crt *c, int depth, uint32_t *flags)
     return 0;
 }
 
+/* Random source and certificate once, at the start: shortly after power-on this took 15 s and the phone gave up waiting (car, 2026-12-24) */
+int aa_tls_prepare(const char *crt_path, const char *key_path)
+{
+    static int done; char e[100]; int rc; double t = aa_uptime();
+    if (done) return 0;
+    mbedtls_entropy_init(&ent); mbedtls_ctr_drbg_init(&rng);
+    mbedtls_x509_crt_init(&crt); mbedtls_pk_init(&key);
+#ifdef AA_OWN_ENTROPY
+    mbedtls_entropy_add_source(&ent, aa_entropy, 0, 32, MBEDTLS_ENTROPY_SOURCE_STRONG);
+#endif
+    if ((rc = mbedtls_ctr_drbg_seed(&rng, mbedtls_entropy_func, &ent, (const unsigned char *)"aa-hu", 5))) {
+        aa_log("random seed failed -0x%04x", -rc); goto bad;
+    }
+    if ((rc = mbedtls_x509_crt_parse_file(&crt, crt_path))) {
+        mbedtls_strerror(rc, e, sizeof e); aa_log("head-unit certificate %s: -0x%04x %s", crt_path, -rc, e); goto bad;
+    }
+    if ((rc = mbedtls_pk_parse_keyfile(&key, key_path, 0, mbedtls_ctr_drbg_random, &rng))) {
+        mbedtls_strerror(rc, e, sizeof e); aa_log("head-unit key %s: -0x%04x %s", key_path, -rc, e); goto bad;
+    }
+    {   char subj[160]; mbedtls_x509_dn_gets(subj, sizeof subj, &crt.subject); aa_log("head-unit certificate: %s (ready in %.1f s)", subj, aa_uptime() - t); }
+    done = 1; return 0;
+bad:
+    mbedtls_pk_free(&key); mbedtls_x509_crt_free(&crt); mbedtls_ctr_drbg_free(&rng); mbedtls_entropy_free(&ent);
+    return -1;
+}
+
 int aa_tls_handshake(const char *crt_path, const char *key_path)
 {
     static const int suites[] = { MBEDTLS_TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
@@ -196,23 +217,9 @@ int aa_tls_handshake(const char *crt_path, const char *key_path)
     char e[100];
     int rc, i;
     aa_msg_t m;
-    mbedtls_entropy_init(&ent); mbedtls_ctr_drbg_init(&rng);
-    mbedtls_x509_crt_init(&crt); mbedtls_pk_init(&key);
+    if (aa_tls_prepare(crt_path, key_path)) return -1;
     mbedtls_ssl_config_init(&cfg); mbedtls_ssl_init(&ssl);
     tls_ready = 1;
-#ifdef AA_OWN_ENTROPY
-    mbedtls_entropy_add_source(&ent, aa_entropy, 0, 32, MBEDTLS_ENTROPY_SOURCE_STRONG);
-#endif
-    if ((rc = mbedtls_ctr_drbg_seed(&rng, mbedtls_entropy_func, &ent, (const unsigned char *)"aa-hu", 5))) {
-        aa_log("random seed failed -0x%04x", -rc); return -1;
-    }
-    if ((rc = mbedtls_x509_crt_parse_file(&crt, crt_path))) {
-        mbedtls_strerror(rc, e, sizeof e); aa_log("head-unit certificate %s: -0x%04x %s", crt_path, -rc, e); return -1;
-    }
-    if ((rc = mbedtls_pk_parse_keyfile(&key, key_path, 0, mbedtls_ctr_drbg_random, &rng))) {
-        mbedtls_strerror(rc, e, sizeof e); aa_log("head-unit key %s: -0x%04x %s", key_path, -rc, e); return -1;
-    }
-    {   char subj[160]; mbedtls_x509_dn_gets(subj, sizeof subj, &crt.subject); aa_log("head-unit certificate: %s", subj); }
     mbedtls_ssl_config_defaults(&cfg, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     mbedtls_ssl_conf_min_tls_version(&cfg, MBEDTLS_SSL_VERSION_TLS1_2);
     mbedtls_ssl_conf_max_tls_version(&cfg, MBEDTLS_SSL_VERSION_TLS1_2);

@@ -44,7 +44,7 @@ fi
 if part b; then
 echo "1. install on an untouched MMI"; fresh; card sd; check "installed ($R)" '[[ "$R" == *INSTALLED:* ]]'; check "picture shown" 'grep -q "^ok\." "$SIM/shown"'
 check "Audi's file kept on the MMI and the card" '[ "$(sum "$U/efs/lsd/lsd.sh.mmi3gplus-factory")" = "$(sum "$STOCK")" ] && [ "$(sum "$SIM/sd/audi-backup/lsd.sh")" = "$(sum "$STOCK")" ]'
-check "every file arrived" '[ "$(ls "$U"/hdd/mmi3gplus/aa | wc -l)" = 10 ] && cmp -s "$SIM/sd/files/program/aa-hu" "$U/hdd/mmi3gplus/aa/aa-hu" && [ -f "$MP_ROOT/appconnect/icon-3.png" ]'
+check "every file arrived" '[ "$(ls "$U"/hdd/mmi3gplus/aa | wc -l)" = 11 ] && cmp -s "$SIM/sd/files/program/aa-hu" "$U/hdd/mmi3gplus/aa/aa-hu" && cmp -s "$SIM/sd/files/program/aa-bt" "$U/hdd/mmi3gplus/aa/aa-bt" && [ -f "$MP_ROOT/appconnect/icon-3.png" ]'
 boot; check "menu starts with App connect" ours; echo ok > "$MP_STATE/boot.ok"; boot; check "and again" ours; check "no failed start counted" '[ ! -f "$MP_STATE/fails" ]'
 card sd; check "second time: $R" '[[ "$R" == *"ALREADY INSTALLED"* ]]'
 echo "2. menu does not come up"; late() { rm -f "$MP_STATE/boot.ok"; echo late > "$MP_STATE/late"; }; late; boot; check "1st failure: tries again" ours; late; boot; check "2nd: tries again" ours; check "messages kept" '[ -f "$MP_STATE/j9-boot.log" ]'; late; boot; check "3rd: Audi's own start" audi; boot; check "stays Audi's" audi

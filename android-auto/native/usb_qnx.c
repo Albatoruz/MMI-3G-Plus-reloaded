@@ -276,6 +276,7 @@ int aa_usb_open(aa_transport_t *t, int wait_s)
     if (connect_once()) return -1;
     for (s = 0; s < wait_s; ++s) {
         if (aa_nap(0)) return -1;
+        if (aa_wifi_try(t) == 0) return 0;              /* --wifi-too: the phone called over Wi-Fi meanwhile */
         if (find_inst(1, &in)) {
             if (aa_usb_hard) { aa_usb_hard = 0; reset_phone(&in); aa_nap(3); continue; }
             if (!switched) {
@@ -288,7 +289,7 @@ int aa_usb_open(aa_transport_t *t, int wait_s)
             if (open_accessory(&in) == 0) {
                 aa_log("USB: accessory %04x:%04x open", (unsigned)in.ident.vendor, (unsigned)in.ident.device);
                 t->ctx = 0; t->send = t_send; t->recv = t_recv; t->close = t_close;
-                return 0;
+                aa_via_wifi = 0; return 0;
             }
             t_close(0);
             return -2;

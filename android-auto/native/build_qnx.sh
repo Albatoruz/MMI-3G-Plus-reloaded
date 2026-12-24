@@ -33,7 +33,7 @@ for f in $JE/src/*.c; do
     $CC -O0 -std=gnu99 -w -I$JE -I$JE/src -I$JT -c $f -o $OUT/jent/$(basename $f .c).o
 done
 $CC -O0 -std=gnu99 -Wall -I$JE -I$JT -c entropy_qnx.c -o $OUT/entropy_qnx.o
-for f in aa_pb aa_link aa_session usb_qnx proc sound chipctl main; do
+for f in aa_pb aa_link aa_session usb_qnx wifi_link proc sound chipctl main; do
     $CC $CF -c $f.c -o $OUT/$f.o
 done
 for f in narrow avilive livefile_qnx; do          # the video path: speed counts (was -Os: 40 % CPU while driving)
@@ -45,7 +45,7 @@ SC="$CC -O2 -fomit-frame-pointer -std=gnu99 -D_QNX_SOURCE -D_LARGEFILE64_SOURCE"
 for f in swdec/*.c; do $SC -w -c $f -o $OUT/sw/$(basename $f .c).o; done
 SCREEN="fbscreen.c lmfb_qnx.c yuvdraw.c lmshow_qnx.c $OUT/sw/h264bsd_*.o $OUT/sw/fast.o"
 $SC -fno-strict-aliasing -Wall -o $OUT/fbslive test/fbslive.c $SCREEN
-$SC -fno-strict-aliasing -Wall -o $OUT/aa-hu $OUT/aa_pb.o $OUT/aa_link.o $OUT/aa_session.o $OUT/usb_qnx.o $OUT/proc.o $OUT/sound.o $OUT/chipctl.o $OUT/main.o $OUT/narrow.o $OUT/avilive.o $OUT/livefile_qnx.o $OUT/entropy_qnx.o $SCREEN \
+$SC -fno-strict-aliasing -Wall -o $OUT/aa-hu $OUT/aa_pb.o $OUT/aa_link.o $OUT/aa_session.o $OUT/usb_qnx.o $OUT/wifi_link.o $OUT/proc.o $OUT/sound.o $OUT/chipctl.o $OUT/main.o $OUT/narrow.o $OUT/avilive.o $OUT/livefile_qnx.o $OUT/entropy_qnx.o $SCREEN \
     $OUT/mbedtls/*.o $OUT/jent/*.o -lusbdi -lsocket -lm
 $STRIP $OUT/aa-hu $OUT/fbslive
 ls -la $OUT/aa-hu
@@ -82,4 +82,7 @@ $CC $CF -O2 -o $OUT/lmfree test/lmfree.c -lsocket
 $CC $CF -O2 -o $OUT/aamake aamake.c
 $CC $CF -O2 -fno-strict-aliasing -o $OUT/aa-show cardpic.c lmfb_qnx.c yuvdraw.c lmshow_qnx.c camwatch.c camwatch_qnx.c
 $STRIP $OUT/aamake $OUT/aa-show
-ls -la $OUT/vchiptest $OUT/aa-chip $OUT/aa-sound $OUT/aamake $OUT/aa-show
+# wireless start through the car's own Bluetooth (from memory, Audi's files unchanged)
+$CC $CF -O1 -o $OUT/aa-bt test/aabt.c
+$STRIP $OUT/aa-bt
+ls -la $OUT/vchiptest $OUT/aa-chip $OUT/aa-sound $OUT/aamake $OUT/aa-show $OUT/aa-bt

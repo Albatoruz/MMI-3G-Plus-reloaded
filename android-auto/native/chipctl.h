@@ -2,7 +2,8 @@
  * Never waits: everything happens in chip_tick(), which the main loop calls often. */
 #ifndef CHIPCTL_H
 #define CHIPCTL_H
-enum { CHIP_SHOWN = 1, CHIP_HIDDEN = 2, CHIP_LOST = 4, CHIP_DEAD = 8 };
+enum { CHIP_SHOWN = 1, CHIP_HIDDEN = 2, CHIP_LOST = 4, CHIP_DEAD = 8, CHIP_BACK = 16 };   /* BACK: after DEAD, it may be used again */
+int chip_stalled(void);        /* it stopped answering: our own decoder shows the picture, we wait for the player to end */
 void chip_setup(const char *program, const char *blank, const char *film);
 void chip_link(int on);         /* a session with the phone runs */
 void chip_want(int on);         /* App connect is open */

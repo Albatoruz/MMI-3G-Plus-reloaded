@@ -6,6 +6,8 @@ extern int livefile_20min;
 int livefile_start(const char *path, int vis_w, int vis_h, int fps, int lead, void (*log)(const char *, ...));
 void livefile_push(const unsigned char *d, int n);
 void livefile_session(void);      /* a new phone session starts */
+long livefile_too_big(void);      /* biggest phone picture that did not fit into the film (0 = none) */
+void livefile_resync(void);       /* the same session goes on in a new film (the chip takes over again) */
 int livefile_ready(void);         /* 1 = the file is there and this session's picture format is known */
 int livefile_want_key(void);
 void livefile_stop(void);

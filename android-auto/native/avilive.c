@@ -7,15 +7,17 @@
 #include "narrow.h"
 #include "avilive.h"
 
-#define RING (13 * 1024 * 1024)
-/* MP4: the index is written before the frames exist, so every frame gets the same size and is padded up to it */
-#define SAMPLE 81920            /* seen: 54673 bytes in Waze. A bigger one is lost and the phone has to start its picture again (grey for a moment) */
-#define SAMPLES 24000            /* 13 minutes: the file has to stay below 2 GB */
+/* MP4: the index is written before the frames exist, so every frame gets the same size and is padded up to it.
+ * avilive_sample: seen 54673 bytes in Waze, 82387 to 103283 in an S25 Ultra's key frames. A bigger one is lost and the phone has to start its picture again (grey). */
+long avilive_sample = 81920;
+#define SAMPLE (a->sample)
+#define RING (a->ringn)          /* 13 MB at 80 KB a picture: always the same number of pictures */
+#define SAMPLES (1966080000L / SAMPLE)   /* the plain film has to stay below 2 GB (24000 pictures = 13 minutes at 80 KB) */
 #define CHUNK 64                 /* MP4R: pictures per index entry, entries per round (34 s), length, room for reading on past the end of the round */
 #define ROUND 16
 #define SAMPLES_R 648000L
 #define LAP ((long)CHUNK * ROUND * SAMPLE)
-#define TAIL (1792 * 1024L)
+#define TAIL (SAMPLE * 22 + SAMPLE * 2 / 5)      /* 1792 KB at 80 KB a picture */
 #define QMAX 64
 #define QDROP 20                /* more waiting frames than this: ask for a key frame and jump to it */
 typedef struct { unsigned char *d; int n, key; } au_t;
@@ -24,7 +26,7 @@ struct avilive {
     int cw, ch, vw, vh, fps, lead;
     unsigned char ps[512]; int psn, have_sps, have_pps;
     unsigned char *hdr; int hdrn;
-    int fmt; long samples, size;
+    int fmt; long samples, size, sample, ringn, toobig;
     unsigned char *ring; long long end;     /* produced bytes (virtual file length so far; MP4R: without the index) */
     int round; long long last;             /* MP4R: where the player read last */
     au_t q[QMAX]; int qn;
@@ -107,7 +109,9 @@ avilive_t *avilive_new(int vw, int vh, int fps, int lead, void (*log)(const char
     if (a->cw - a->vw < 8 && a->cw + 16 <= 720) a->cw += 16;
     if (a->cw == 704) a->cw = 720;
     a->fps = fps; a->lead = lead; a->log = log;
-    a->nr = narrow_new(a->cw, a->ch); a->ring = (unsigned char *)malloc(RING); a->hdr = (unsigned char *)malloc(1024 + SAMPLES_R / CHUNK * 4);
+    a->sample = avilive_sample < 32768 ? 32768 : avilive_sample > 262144 ? 262144 : avilive_sample;
+    a->ringn = (13 * 1024 * 1024L) / 81920 * a->sample;
+    a->nr = narrow_new(a->cw, a->ch); a->ring = (unsigned char *)malloc((size_t)RING); a->hdr = (unsigned char *)malloc(1024 + SAMPLES_R / CHUNK * 4);
     if (!a->nr || !a->ring || !a->hdr) { avilive_free(a); return 0; }
     narrow_visible(a->nr, a->vw, a->vh);
     header(a); a->size = AVILIVE_SIZE; a->end = a->hdrn; a->need_key = 1;
@@ -118,6 +122,7 @@ void avilive_format(avilive_t *a, int fmt, long samples) {
     a->samples = a->round ? SAMPLES_R : samples ? samples : SAMPLES;
 }
 long avilive_size(avilive_t *a) { return a->size; }
+long avilive_too_big(avilive_t *a) { return a->toobig; }
 void avilive_free(avilive_t *a)
 {
     int i;
@@ -254,7 +259,7 @@ void avilive_tick(avilive_t *a, long long now)
         if (a->qn && a->frames >= 2) {
             au_t *q = &a->q[0]; int cap = q->n * 2 + 4096, r; unsigned char *o = (unsigned char *)malloc((size_t)cap);
             r = o ? narrow_annexb(a->nr, q->d, q->n, o, cap) : -1;
-            if (r > SAMPLE - 64 && a->fmt != AVILIVE_AVI) { a->log("live video: frame of %d bytes is too big", r); r = -1; }
+            if (r > SAMPLE - 64 && a->fmt != AVILIVE_AVI) { a->log("live video: frame of %d bytes is too big", r); if (r > a->toobig) a->toobig = r; r = -1; }
             if (r > 0) {
                 if (q->key) {                    /* drop parameter sets inside: chunk() adds ours */
                     int i = 0;

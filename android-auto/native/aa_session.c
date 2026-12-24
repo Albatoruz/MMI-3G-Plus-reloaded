@@ -262,6 +262,25 @@ static int handle(const aa_msg_t *m)
     return 0;
 }
 
+/* A lost Wi-Fi phone does not close anything, and a still screen sends nothing either: ask every 1.5 s.
+   Only a phone that has answered once is judged by its answers. 1 = gone */
+#define PING_EVERY 1.5
+#define PING_GONE 6.0
+int aa_ping;
+static double ping_at; static int ping_seen;
+static int ping_check(double last)
+{
+    double now = aa_uptime();
+    if (!aa_ping) return 0;
+    if (now - ping_at >= PING_EVERY) {
+        pb_t p; pb_init(&p); pb_u(&p, 1, aa_mono_us()); ping_at = now;
+        if (send_pb(CH_CONTROL, M_PING_REQ, &p)) return 1;
+    }
+    if (!ping_seen || now - last < PING_GONE) return 0;
+    aa_log("Wi-Fi: no answer from the phone for %.0f s", PING_GONE);
+    return 1;
+}
+
 /* microphone audio to the phone: msg 0x0000 = 8-byte BE timestamp (us) + 1024 bytes PCM */
 static void pump_mic(void)
 {
@@ -297,12 +316,15 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char
     { pb_t p; pb_init(&p); pb_u(&p, 1, 0); send_pb(CH_CONTROL, M_AUTH, &p); }
     aa_tls_on();
     aa_log("tx AUTH_COMPLETE; session running");
-    last = aa_uptime();
+    last = ping_at = aa_uptime(); ping_seen = 0;
     while (!ended) {
         char c[64];
         while (poll_cmd && poll_cmd(c, sizeof c)) if (command(c)) quit = 1;
         pump_mic();
         r = aa_recv(&m, 20);
+        if (r == 1) last = aa_uptime();
+        if (r == 1 && m.ch == CH_CONTROL && m.id == M_PING_RESP) { if (!ping_seen) aa_log("the phone answers our signs of life"); ping_seen = 1; r = 0; }
+        if (r >= 0 && ping_check(last)) r = -1;
         if (r < 0) {
             if (mic_on && S->mic_close) S->mic_close();
             mic_on = 0; aa_log("connection closed (unplugged or phone ended it) after %lu video messages", vmsgs); return quit ? 1 : -2; }

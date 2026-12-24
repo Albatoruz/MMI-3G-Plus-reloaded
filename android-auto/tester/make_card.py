@@ -4,7 +4,7 @@
   python make_card.py --firmware FOLDER --program FOLDER --cert FOLDER [--out FOLDER]
 
 --firmware  your unpacked MMI update (the folder with metainfo2.txt and MU9411)
---program   the built Android Auto program: aa-hu, aa-chip, aa-sound, aa-mic, lmshow, aakeys, blank25.mp4, pages.bin
+--program   the built Android Auto program: aa-hu, aa-chip, aa-sound, aa-mic, lmshow, aakeys, aa-bt, blank25.mp4, pages.bin
 --cert      your own head unit certificate: hu.crt and hu.key
 --rescue    only the rescue card: needs nothing else, holds no Audi files
 --check     only look whether this software version would work; makes no card
@@ -263,7 +263,7 @@ def main():
     if not a.firmware: stop("--firmware is missing")
     prog = {}
     if not a.check:
-        for n in ("aa-hu", "aa-chip", "aa-sound", "aa-mic", "lmshow", "aakeys", "blank25.mp4", "pages.bin"):
+        for n in ("aa-hu", "aa-chip", "aa-sound", "aa-mic", "lmshow", "aakeys", "aa-bt", "blank25.mp4", "pages.bin"):
             p = next((q for q in (os.path.join(a.program, n), os.path.join(os.path.dirname(os.path.abspath(a.program)), n)) if os.path.isfile(q)), None)
             if not p: stop("%s is missing in %s (--program)" % (n, a.program))
             prog["program/" + n] = rd(p)

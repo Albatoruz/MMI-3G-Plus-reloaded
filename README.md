@@ -2,18 +2,18 @@
 
 > **Beta: a lot of work is still to do.** Expect bugs.
 
-> **Tested with one software version only: `HN+R_EU_AU_K0942_4`, in one Audi A8 D4.** Other versions are not blocked, because we want to know whether it
-> works there too, but it **might not work**. Install it only if you are **100 % sure that you can rescue your MMI yourself**, and make the rescue card first.
+> **Tested mainly with one software version: `HN+R_EU_AU_K0942_4`, in one Audi A8 D4.** A second A8 with `HN+R_EU_AU_K0900` (same menu software) runs the v0.3 Beta over USB: short test, parked.
+> Other versions are not blocked, because we want to know whether it works there too, but it **might not work**. Install it only if you are **100 % sure that you can rescue your MMI yourself**, and make the rescue card first.
 
 > **You need your own Android Auto head unit certificate** (`hu.crt` and `hu.key`). **None is included**, and we cannot give you one or help you find one.
 > Without it Android Auto cannot connect, and the install card stops before it changes anything.
 
-Android Auto on the Audi MMI 3G+ (HN+R), running on the MMI itself: no extra box, phone on the AMI port.
-Work in progress, tested on **one** car: Audi A8 D4, software `HN+R_EU_AU_K0942_4`. Not affiliated with Audi or Google.
+Android Auto on the Audi MMI 3G+ (HN+R), running on the MMI itself: no extra box. **Wireless** through the car's own Bluetooth and Wi-Fi (works, tested in 1 car), or with the phone on the AMI port.
+Work in progress, tested mainly on **one** car: Audi A8 D4, software `HN+R_EU_AU_K0942_4`. Not affiliated with Audi or Google.
 
 Phones it was tested with: a Xiaomi and a Poco.
 
-Samsung: a Galaxy Z Flip6 worked. **A Galaxy S25 Ultra connected and Android Auto loaded, but the picture was glitchy**. The reason is known, see "What does not work yet".
+Samsung: a Galaxy Z Flip6 worked. **A Galaxy S25 Ultra connected and Android Auto loaded, but the picture was glitchy** (v0.3). The reason is known and v0.4 should fix it, see "What does not work yet".
 
 > **If you bought this software, you have been scammed. It is non-commercial and free for everyone.**
 
@@ -22,6 +22,7 @@ In that one car. "Short" = seen working, but not yet proven over many drives.
 
 | | |
 |---|---|
+| **Wireless Android Auto** | **works, tested in 1 car**: through the car's own Bluetooth and Wi-Fi, no extra box. Starts by itself after the MMI starts; music, Waze voice, assistant and reversing camera worked. One car, one phone so far |
 | Android Auto over the USB cable | full screen, sharp and smooth, decoded by the MMI's own video chip |
 | Waze and Maps voice | through the car's speakers; the music is turned down and comes back |
 | Assistant | with the car's own microphone. Short: worked with one phone, not with another |
@@ -33,26 +34,26 @@ In that one car. "Short" = seen working, but not yet proven over many drives.
 | Music, calls, track info | stay on the MMI's own Bluetooth, as before |
 
 ## What does not work yet
+- **Wireless is new (v0.4)**: it works and is tested in 1 car, with one phone. It is **off** until you switch it on (App connect > Setup, then restart the MMI). **Do not save the car's Wi-Fi on your phone**: if the phone already knows it, Android Auto does not start. Forget it in the phone's Wi-Fi settings; the car hands it over by itself
+- **Wireless start takes about 80 seconds** after the MMI is switched on: the car's own programs start first. Short sound cuts are possible, because the phone shares one radio between Bluetooth and the car's 2.4 GHz Wi-Fi
+- **Not proven yet:** staying switched on over many nights parked (one night: fine), and the v0.3 fixes for a grey picture and gaps in the Waze voice over long drives (short drives: fine)
 - **Dropouts:** the USB connection sometimes breaks while driving. Android Auto comes back by itself after about 12 seconds (seen once)
-- **Not proven:** staying switched on after a night parked
-- **Fixed on the PC, not yet tried in the car:** the picture turning grey for a second, and gaps in the Waze voice
-- **No full install with these cards has been done in a car yet.** The one car was installed in another way; there, only the card's two small programs were tried (they work)
-- **Not every phone works:** on a Samsung Galaxy S25 Ultra the picture is glitchy. Its full pictures (key frames) are 82 to 103 KB, but v0.3 Beta only has room for 80 KB each. They are thrown away and asked for again, over and over. A bigger limit is planned, not built yet. Other phones can have the same problem: look for `is too big` in the log, and please report which phone you used and what happened
+- **The install card has run once, on the second car**, started over SSH instead of from the SD card; the result was the same as from a card. Inserting the card in a car is still untested
+- **Not every phone works:** on a Samsung Galaxy S25 Ultra the picture was glitchy: its full pictures (key frames) are 82 to 103 KB, more than the 80 KB each that v0.3 had room for. **v0.4 makes room by itself** when a picture does not fit (up to 160 KB), and keeps it for the next start; not yet tried with that phone. Other phones can have the same problem: look for `is too big` in the log, and please report which phone you used and what happened
+- **Google Earth:** in the main test car it is switched off. With it running (as in most cars) Android Auto is not properly tested yet and may have lag spikes: the second car, with Google Earth on, had noticeable ones, and it used about a tenth of the processor there
 - Android Auto always believes the car is parked, also while driving
 - No system sounds; the assistant has no button of its own
 - **Apple CarPlay does not work yet.** It is planned for the future; no work on it has started
-- **No wireless Android Auto yet**, only over the USB cable. It is planned
 - Other software versions and other cars are untested
 
 ## The plan
-1. Room for bigger pictures, so that phones like the Galaxy S25 Ultra work
-2. Fewer dropouts: go on after a short USB error instead of starting again; prove the open points on longer drives
-3. A first test in a second car with the install and undo cards
+1. Wireless on more phones and over many drives; a faster start after switching on
+2. Fewer dropouts: go on after a short USB error instead of starting again
+3. Try the room for bigger pictures with the Galaxy S25 Ultra
 4. Tell Android Auto when the car is driving; a steering wheel button for the assistant
-5. Collect results from other software versions
+5. Collect results from other software versions and cars
 6. **Apple CarPlay**, once Android Auto is stable
-7. **Wireless Android Auto**: first find out whether the MMI's own Bluetooth and Wi-Fi are enough, or whether it needs an extra adapter. Not proven yet
-8. Later: other software versions, the map in the instrument cluster (only ideas so far)
+7. Later: the map in the instrument cluster (only ideas so far)
 
 ## Warning
 **Android Auto thinks the car is parked, so it does not lock anything while you drive. Set everything up before you drive off.**

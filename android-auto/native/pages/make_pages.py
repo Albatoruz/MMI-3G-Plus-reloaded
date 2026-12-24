@@ -23,23 +23,30 @@ NOTICE = "If you bought this software, you have been scammed. It is non-commerci
 def notice(): return '<div class="n">%s</div>' % NOTICE
 def head(t, s): return '<div class="t">%s</div><div class="s">%s</div>' % (t, s)
 def row(y, l, v, f): return '<div class="r%s" style="top:%dpx">%s<b style="color:%s">%s</b></div>' % (" f" if f else "", y, l, C if f else "#7D8894", v)
-def connect():
+def connect(wl=0):
     return head("App connect", "Android Auto") + (
         '<svg style="position:absolute;left:340px;top:128px" width="120" height="120" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="1.3" stroke-linecap="round" '
         'stroke-linejoin="round"><path d="M7 2h10v20H7z M11 18.5h2 M3 8v8 M21 8v8"/></svg>' % C +
-        '<div style="position:absolute;top:264px;width:800px;text-align:center;font-size:26px;font-weight:500">Connect your phone with the USB cable</div>'
-        '<div style="position:absolute;top:300px;width:800px;text-align:center;font-size:17px;color:#8C97A3">Android Auto opens here as soon as the phone is ready.</div>') + row(368, "Setup", "&rsaquo;", True)
-def setup(focus, auto):
-    return head("Setup", "App connect") + row(134, "Open Android Auto when the phone is connected", "On" if auto else "Off", focus == 0) + row(208, "Back", "", focus == 1) + (
-        '<div class="h" style="top:292px">%s</div>' % ("On: Android Auto comes to the screen by itself when you plug in the phone." if auto else
-        "Off: the phone connects in the background. Android Auto opens only when you select App connect.") )
+        '<div style="position:absolute;top:264px;width:800px;text-align:center;font-size:26px;font-weight:500">%s</div>'
+        '<div style="position:absolute;top:300px;width:800px;text-align:center;font-size:17px;color:#8C97A3">%s</div>' % (
+        ("Connect your phone with the USB cable, or switch on its Bluetooth", "Wireless: a phone paired with the car starts Android Auto by itself.") if wl else
+        ("Connect your phone with the USB cable", "Android Auto opens here as soon as the phone is ready."))) + row(368, "Setup", "&rsaquo;", True)
+def setup(focus, auto, wl):
+    helps = [("On: Android Auto comes to the screen by itself when the phone connects." if auto else
+              "Off: the phone connects in the background. Android Auto opens only when you select App connect."),
+             ("On: the car's Bluetooth starts Android Auto on a paired phone, which then uses the car's Wi-Fi. USB keeps working. From the next start of the MMI." if wl else
+              "Off: Android Auto only over the USB cable. From the next start of the MMI."), ""]
+    return head("Setup", "App connect") + row(134, "Open Android Auto when the phone is connected", "On" if auto else "Off", focus == 0) + \
+        row(208, "Wireless Android Auto", "On" if wl else "Off", focus == 1) + row(282, "Back", "", focus == 2) + (
+        '<div class="h" style="top:366px">%s</div>' % helps[focus])
 def starting():
     return head("App connect", "Android Auto") + (
         '<svg style="position:absolute;left:340px;top:150px" width="120" height="120" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="1.3" stroke-linecap="round" '
         'stroke-linejoin="round"><path d="M12 3a9 9 0 1 1-8.5 6 M12 7v5l3 2"/></svg>' % C +
         '<div style="position:absolute;top:296px;width:800px;text-align:center;font-size:26px;font-weight:500">Android Auto is starting</div>'
         '<div style="position:absolute;top:334px;width:800px;text-align:center;font-size:17px;color:#8C97A3">This takes a few seconds.</div>')
-PAGES = [connect(), setup(0, 0), setup(0, 1), setup(1, 0), setup(1, 1), starting()]
+# order = enum PG_* in fbscreen.h: PG_SETUP + 4 * focused row + 2 * autostart + wireless
+PAGES = [connect()] + [setup(f, a, w) for f in range(3) for a in range(2) for w in range(2)] + [starting(), connect(1)]
 def main():
     os.makedirs(WORK, exist_ok=True); os.makedirs(os.path.dirname(OUT), exist_ok=True); n = len(PAGES)
     src = os.path.join(WORK, "pages.html"); shot = os.path.join(WORK, "pages.png")

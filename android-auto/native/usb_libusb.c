@@ -193,6 +193,7 @@ int aa_usb_open(aa_transport_t *t, int wait_s)
         while (aa_uptime() < end) {
             acc = open_vidpid(0x18d1, 0x2d00, 0x2d01, &pid);
             if (acc) break;
+            if (aa_wifi_try(t) == 0) return 0;          /* --wifi-too: the phone called over Wi-Fi meanwhile */
             if (!switched) switched = switch_phone();
             if (aa_uptime() > next_note) {
                 aa_log("USB: waiting: %s", switched ? "phone switching to accessory mode..."

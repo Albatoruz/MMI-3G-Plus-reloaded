@@ -424,6 +424,8 @@ def run(args):
     if args.usb:
         subprocess.run([ADB, "kill-server"], capture_output=True)   # adb holds the phone's WinUSB interface
         log("USB mode (accessory, like the car); adb server stopped on the PC")
+    elif args.wifi:
+        log("Wi-Fi mode: no cable, no adb")
     elif args.adb:
         r = subprocess.run([ADB, "forward", "tcp:%d" % args.port, "tcp:5277"], capture_output=True, text=True)
         log("adb forward tcp:%d tcp:5277 -> rc=%d %s" % (args.port, r.returncode, (r.stdout + r.stderr).strip()))
@@ -482,6 +484,20 @@ def wait_replug(log, inq):
             pass
 
 
+def find_phone(port, net="192.168.1.", ids=range(96, 112)):
+    """The car's hotspot only gives out 192.168.1.96 to .111: the first address that answers on the head unit server's port."""
+    import concurrent.futures
+
+    def ask(i):
+        try:
+            socket.create_connection((net + str(i), port), timeout=1.5).close()
+            return net + str(i)
+        except OSError:
+            return None
+    with concurrent.futures.ThreadPoolExecutor(16) as ex:
+        return next((a for a in ex.map(ask, ids) if a), None)
+
+
 def connect(args, log, inq):
     """Return a transport, retrying in loop mode until the phone is there. None = user quit."""
     while True:
@@ -490,6 +506,12 @@ def connect(args, log, inq):
                 import transport_usb
                 transport_usb.switch_to_accessory(log)
                 return transport_usb.UsbTransport(log)
+            if args.wifi:
+                ip = args.wifi if args.wifi != "find" else find_phone(args.port)
+                if not ip:
+                    raise OSError("no phone with a running head unit server on the car's Wi-Fi")
+                log("Wi-Fi: phone at %s, port %d" % (ip, args.port))
+                return TcpTransport(ip, args.port)
             return TcpTransport("127.0.0.1", args.port)
         except Exception as e:  # noqa: BLE001
             log("connect: %s" % e)
@@ -613,6 +635,7 @@ if __name__ == "__main__":
     ap.add_argument("--view", default="car", choices=("car", "full"))
     ap.add_argument("--port", type=int, default=5277)
     ap.add_argument("--usb", action="store_true", help="USB accessory mode (AOA) instead of the adb head unit server")
+    ap.add_argument("--wifi", nargs="?", const="find", help="over the car's Wi-Fi: the phone's head unit server at this address (without one: look for it)")
     ap.add_argument("--no-adb", dest="adb", action="store_false", help="do not run adb forward")
     ap.add_argument("--seconds", type=int, default=0, help="stop after N seconds (tests)")
     ap.add_argument("--close-window", action="store_true", help="close the live window when the session ends")

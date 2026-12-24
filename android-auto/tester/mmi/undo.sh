@@ -35,7 +35,7 @@ echo "Audi's own start file is in place"
 LEFT=no
 if [ -d "$AA" ]; then
     writable "$HDD" || { mount -uw "$HDD" 2>&1; HDD_RW=yes; }
-    for _f in aa-hu aa-chip aa-sound aa-mic blank25.mp4 lmshow aakeys pages.bin aa-start.sh certs/jvc/hu.crt certs/jvc/hu.key; do rm -f "${AA:?}/${_f:?}"; done
+    for _f in aa-hu aa-chip aa-sound aa-mic aa-bt blank25.mp4 lmshow aakeys pages.bin aa-start.sh certs/jvc/hu.crt certs/jvc/hu.key; do rm -f "${AA:?}/${_f:?}"; done
     rmdir "${AA:?}/certs/jvc" "${AA:?}/certs" "${AA:?}" 2>/dev/null
     [ -d "$AA" ] && LEFT=yes
     rmdir "${HDD:?}/mmi3gplus" 2>/dev/null
@@ -44,7 +44,7 @@ for _f in enabled mmi3gplus.jar bundles.properties bin/aa-start.sh appconnect/ic
 rmdir "${MP_ROOT:?}/bin" "${MP_ROOT:?}/appconnect" "${MP_ROOT:?}" 2>/dev/null
 [ -d "$MP_ROOT" ] && LEFT=yes
 rm -f "${LSD_DIR:?}/lsd.sh.mmi3gplus-factory"
-for _f in marker boot.ok boot.ok.tmp fails short late disabled start.log j9-boot.log aa.conf aa-disabled aa-own-decoder aa-sound aa-no-mic aa-film20 aa-last.log; do rm -f "${STATE:?}/${_f:?}"; done
+for _f in marker boot.ok boot.ok.tmp fails short late disabled start.log j9-boot.log aa.conf aa-disabled aa-own-decoder aa-sound aa-no-mic aa-film20 aa-frame-kb aa-last.log; do rm -f "${STATE:?}/${_f:?}"; done
 rmdir "${STATE:?}" 2>/dev/null
 [ "$LEFT" = yes ] && result undone 0 "UNDONE: restart the MMI (a folder with other files was left)"
 result undone 0 "UNDONE: restart the MMI"

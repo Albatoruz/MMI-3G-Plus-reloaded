@@ -72,7 +72,8 @@ static void boost(int ms)
 }
 static int decoding = 1;
 void fbs_decoder(int on) { decoding = on; }
-static uint64_t burst_to, yield_to; static volatile uint64_t beat; static volatile int rescued;
+static uint64_t burst_to, yield_to; static volatile uint64_t beat, grace_to; static volatile int rescued;
+void fbs_grace(int s) { grace_to = aa_mono_us() + (uint64_t)s * 1000000; }
 void fbs_burst(void) { burst_to = aa_mono_us() + 1500000; }
 void fbs_yield(void) { yield_to = aa_mono_us() + 1500000; }
 void fbs_tick(void)
@@ -91,7 +92,7 @@ static void *watchdog(void *a)
     for (;;) {
         int m = LM_HMI;
         usleep(500000);
-        if (shown && !covered && beat && aa_mono_us() - beat > 4000000 && aa_mono_us() > beat) { shown = 0; rescued = 1; lm_show(&m, 1); }
+        if (shown && !covered && beat && aa_mono_us() - beat > 4000000 && aa_mono_us() > beat && aa_mono_us() > grace_to) { shown = 0; rescued = 1; lm_show(&m, 1); }
     }
     return a;
 }

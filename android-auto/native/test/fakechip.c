@@ -1,5 +1,5 @@
 /* PC stand-in for aa-chip (viewtest.py). Behaviour from the file "mode": ok, unusable, crash (while shown), hang (while shown),
- * nohide (does not answer hide), dieprep (ends while preparing). */
+ * nohide (does not answer hide), dieprep (ends while preparing), hangonce (hangs while shown the first time only). */
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
@@ -30,6 +30,7 @@ int main(int c, char **v)
         if (want && ready && !shown && GetTickCount() - t0 > 300) { shown = 1; at = GetTickCount(); note("layer 37"); out("@shown"); }
         if (shown && GetTickCount() - at > 700 && !strcmp(m, "crash")) { note("crash"); return 7; }
         if (shown && GetTickCount() - at > 700 && !strcmp(m, "hang")) { note("hang"); Sleep(60000); }
+        if (shown && GetTickCount() - at > 700 && !strcmp(m, "hangonce")) { FILE *o = fopen("hung", "r"); if (!o) { o = fopen("hung", "w"); if (o) fclose(o); note("hang"); Sleep(60000); } else fclose(o); }
         Sleep(10);
     }
     if (shown) note("layer 16");

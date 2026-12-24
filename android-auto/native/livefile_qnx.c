@@ -168,6 +168,8 @@ void livefile_push(const unsigned char *d, int n)
     pthread_mutex_lock(&mx); avilive_push(av, d, n); ready = avilive_ready(av); pthread_mutex_unlock(&mx);
     if (ready && !tried) { tried = 1; attach(); }
 }
+long livefile_too_big(void) { long r = 0; if (av) { pthread_mutex_lock(&mx); r = avilive_too_big(av); pthread_mutex_unlock(&mx); } return r; }
+void livefile_resync(void) { if (av) { pthread_mutex_lock(&mx); avilive_idle(av, 0); pthread_mutex_unlock(&mx); } }
 void livefile_session(void) { if (av) { pthread_mutex_lock(&mx); avilive_idle(av, 1); pthread_mutex_unlock(&mx); } }
 int livefile_ready(void)
 {

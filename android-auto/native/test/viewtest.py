@@ -1,5 +1,6 @@
 """Whole aa-hu on the PC with a pretend phone, screen and chip player: viewtest.py VIEW_EXE FAKECHIP_EXE VIDEO PAGES WORKDIR"""
 import atexit, os, shutil, socket, subprocess, sys, time
+os.environ["AA_CHIP_SILENT"] = "8"         # the player's silence limit as before 2026-12-24 (20 s in the car), keeps this test short
 exe, chip, video, pages, wd = map(os.path.abspath, sys.argv[1:6]); bad = 0; procs = []
 atexit.register(lambda: [p.kill() for p in procs if p.poll() is None])
 shutil.rmtree(wd, ignore_errors=True); os.makedirs(wd); os.chdir(wd); shutil.copy(video, "video.h264")
@@ -60,5 +61,27 @@ r = Run("unusable", 1, 5384); r.phone(1); ck("chip unusable: own decoder shows i
 r = Run("dieprep", 1, 5385); r.phone(1); ck("chip fails 3 times: own decoder", r.wait(lambda: last() == ["90"], 15) is not None and layers().count("chip run") == 3, layers()); r.end()
 r = Run("crash", 1, 5386); r.phone(1); r.wait(lambda: "chip crash" in layers(), 6); ck("chip player crashes: menu at once, values put back", r.wait(lambda: "aa-hu 16" in layers() and "chip off" in layers(), 1) is not None, layers()); time.sleep(.5); ck("  closed, so nothing jumps back", "open=0" in r.st() and last() == ["16"], r.st()); r.do("show"); ck("  can be opened again", r.wait(lambda: last() == ["37"], 7) is not None); r.end()
 r = Run("nohide", 1, 5387); r.phone(1); r.wait(lambda: last() == ["37"], 6); time.sleep(.2); r.do("hide"); t = r.wait(lambda: last() == ["16"], 5); ck("player ignores 'hide': menu after %.1f s" % (t or 99), t is not None and t < 2.6); r.end()
-r = Run("hang", 1, 5388); r.phone(1); r.wait(lambda: "chip hang" in layers(), 6); r.do("hide"); t = r.wait(lambda: last() == ["16"], 5); ck("player hangs, closed: menu after %.1f s" % (t or 99), t is not None and t < 2.6); t = r.wait(lambda: "own decoder takes over" in log(), 12); ck("  own decoder from then on", t is not None); r.do("show"); ck("  opens with it", r.wait(lambda: last() == ["90"], 3) is not None); t = time.time(); r.end(); ck("  the end does not wait for it", time.time() - t < 3)
+r = Run("hang", 1, 5388); r.phone(1); r.wait(lambda: "chip hang" in layers(), 6); r.do("hide"); t = r.wait(lambda: last() == ["16"], 5); ck("player hangs, closed: menu after %.1f s" % (t or 99), t is not None and t < 2.6); t = r.wait(lambda: "own decoder takes over" in log(), 12); ck("  own decoder from then on", t is not None); r.do("show"); ck("  opens with it", r.wait(lambda: last() == ["90"], 3) is not None)
+t = r.wait(lambda: log().count("own decoder takes over") >= 3, 45); ck("  hangs every time: back twice, the third time our own decoder stays", t is not None and log().count("takes over again") == 2 and r.wait(lambda: last() == ["90"], 10) is not None, log()[-600:])
+t = time.time(); r.end(); ck("  the end waits at most for its own end limit (12 s), it was shown again", time.time() - t < 14)
+os.path.exists("hung") and os.remove("hung")
+r = Run("hangonce", 1, 5389); r.phone(1); r.wait(lambda: "chip hang" in layers(), 6); t = r.wait(lambda: "own decoder takes over" in log(), 12); ck("player hangs once: our own decoder takes over", t is not None)
+t = r.wait(lambda: "takes over again" in log(), 10); ck("  it ended: the video chip takes over again, same session", t is not None, log()[-500:])
+t = r.wait(lambda: last() == ["37"], 10); ck("  the chip's picture is on the screen again, no replug", t is not None, str(layers()[-6:]))
+ck("  the same session (no new connection)", "=== session 2" not in log() and log().count("fake: session") == 1, log()[-300:]); t = time.time(); r.end(); ck("  ends normally", time.time() - t < 6)
+for f in ("toobig",): os.path.exists(f) and os.remove(f)
+r = Run("ok", 1, 5394); ck("film at the default size", r.wait(lambda: "film: 80 KB a picture" in log(), 3) is not None, log()[-200:]); r.phone(1); r.wait(lambda: last() == ["37"], 6)
+open("toobig", "w").write("103283"); t = r.wait(lambda: r.p.poll() is not None, 10)
+ck("a phone's picture did not fit (S25 Ultra size): 128 KB saved, Android Auto starts again (exit 10)", t is not None and r.p.returncode == 10 and "frame_kb=128" in open("aa.conf").read() and "did not fit" in log(), str(r.p.returncode) + " " + log()[-300:])
+ck("  the other settings kept", "autostart=1" in open("aa.conf").read()); r.f.close(); os.remove("toobig")
+conf = open("aa.conf").read(); r = Run("ok", 1, 5395); open("aa.conf", "w").write(conf)
+r.p.kill(); r.p.wait(); r.f.close(); open("aa.conf", "w").write(conf)
+r2 = subprocess.Popen([exe, "--screen", "--live", "/fs/aa/LIVE.mp4", "--chip", chip, "blank25.mp4", "--unacked", "1", "--pages", pages, "--settings", "aa.conf", "--port", "5396", "--loop"], stdout=subprocess.DEVNULL, stderr=open("log2.txt", "w"))
+time.sleep(2); ck("  the next start uses 128 KB", "film: 128 KB a picture" in open("log2.txt", errors="replace").read(), open("log2.txt", errors="replace").read()[-300:]); r2.kill(); r2.wait()
+for ms, stuck in ((5000, 0), (16000, 1)):
+    r = Run("ok", 0, 5390 + stuck); r.do("show"); time.sleep(.3); open("slowtls", "w").write(str(ms)); r.phone(1)
+    t = r.wait(lambda: "fake: session" in log(), ms / 1000 + 8); time.sleep(1)
+    if stuck: ck("connection setup blocks 16 s: a real hang, Audi's menu comes back", "we were stuck" in log(), log()[-300:])
+    else: ck("connection setup blocks 5 s (slow encryption): no false alarm, Audi's menu does not jump in", t is not None and "we were stuck" not in log(), log()[-300:])
+    r.end()
 print("RESULT", "%d FAILED" % bad if bad else "all ok"); sys.exit(bad)

@@ -25,6 +25,12 @@ typedef struct aa_transport {
 int aa_usb_open(aa_transport_t *t, int wait_s);
 /* 1: a phone found in accessory mode gets a USB reset (like unplugging it) instead of only the AOA restart */
 extern int aa_usb_hard;
+extern int aa_ping;                     /* 1 = Wi-Fi: ask the phone for a sign of life, a lost one is noticed in 6 s */
+/* Wi-Fi: the phone's head unit server; where = address or "192.168.1.*". 0 ok, -1 nobody there, -3 told to stop */
+int aa_wifi_open(aa_transport_t *t, const char *where, int port, int wait);
+extern const char *aa_wifi_too;           /* "listen:5288": while waiting for a USB phone, a phone may also call over Wi-Fi */
+extern int aa_via_wifi;                   /* 1 = this session came over Wi-Fi */
+int aa_wifi_try(aa_transport_t *t);       /* one quick look for a Wi-Fi call: 0 = connected */
 /* 'a' accessory, 'n' normal phone, 0 none (for the replug wait) */
 int aa_usb_state(void);
 /* called about ten times a second while waiting for a phone, so commands are answered then too (may be NULL) */
@@ -60,6 +66,7 @@ int aa_send(int ch, int msgid, const void *body, size_t n, int control);   /* 0 
 /* next complete message within timeout_ms: 1 got, 0 timeout, <0 error/gone */
 int aa_recv(aa_msg_t *m, int timeout_ms);
 /* TLS (head unit = client). crt/key are PEM files. 0 ok */
+int aa_tls_prepare(const char *crt_path, const char *key_path);     /* once, before a phone calls (also done by the handshake if needed) */
 int aa_tls_handshake(const char *crt_path, const char *key_path);
 void aa_tls_on(void);                    /* after AUTH_COMPLETE: frames are encrypted */
 

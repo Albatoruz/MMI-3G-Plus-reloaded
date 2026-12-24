@@ -9,7 +9,7 @@
 #include "../lmfb.h"
 #include "../lmshow.h"
 #include "../livefile.h"
-int livefile_20min; int aa_usb_hard; volatile int aa_hidden; void (*aa_exit)(void);
+static int note_resync; int livefile_20min; int aa_usb_hard; volatile int aa_hidden; void (*aa_exit)(void);
 static unsigned buf[2][800 * 480]; static int params, pushed;
 static void note(const char *f, int a) { FILE *o = fopen("layers.txt", "a"); if (o) { fprintf(o, f, a); fclose(o); } }
 int lmfb_open(lmfb_t *f, int id, int w, int h, unsigned fl) { memset(f, 0, sizeof *f); f->b[0].px = (void *)buf[0]; f->b[1].px = (void *)buf[1]; f->b[0].stride = f->b[1].stride = w * 4; return 0; }
@@ -26,6 +26,13 @@ void aa_link_free(void) { }
 int livefile_start(const char *p, int w, int h, int f, int l, void (*log)(const char *, ...)) { return 0; }
 void livefile_push(const unsigned char *d, int n) { params = 1; pushed++; }
 void livefile_session(void) { params = 0; }
+void livefile_resync(void) { note_resync++; }
+long livefile_too_big(void) { long n = 0; FILE *g = fopen("toobig", "r"); if (g) { if (fscanf(g, "%ld", &n) != 1) n = 0; fclose(g); } return n; }
+const char *aa_wifi_too; int aa_via_wifi, aa_ping;
+int aa_wifi_open(aa_transport_t *t, const char *w, int port, int wait) { (void)t; (void)w; (void)port; (void)wait; return -1; }
+int aa_wifi_try(aa_transport_t *t) { (void)t; return -1; }
+int aa_tls_prepare(const char *c, const char *k) { (void)c; (void)k; return 0; }
+long avilive_sample = 81920;
 int livefile_ready(void) { return params; }
 int livefile_want_key(void) { return 0; }
 void livefile_stop(void) { }
@@ -33,6 +40,8 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll)(char *, 
 {
     static unsigned char v[900000]; char c[64]; int n = 0, at = 0, run = !aa_hidden, k = 0; FILE *f = fopen("video.h264", "rb");
     if (f) { n = (int)fread(v, 1, sizeof v, f); fclose(f); }
+    {   FILE *g = fopen("slowtls", "r"); int ms = 0;      /* "N": the connection setup blocks the main loop N ms, as the encryption on a busy MMI */
+        if (g) { if (fscanf(g, "%d", &ms) != 1) ms = 0; fclose(g); remove("slowtls"); if (ms > 0) { aa_log("fake: setup blocks %d ms", ms); Sleep(ms); } } }
     aa_log("fake: session, pictures %s", run ? "on" : "off");
     while (phone()) {
         {   static int left; static short w[320]; static int q; FILE *g = fopen("speak", "r"); int i;       /* "N": N ms of a rising count */

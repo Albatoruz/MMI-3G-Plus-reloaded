@@ -23,10 +23,10 @@ if [ ! -f $OUT/mbedtls/.done ]; then
     touch $OUT/mbedtls/.done
 fi
 $GCC $CF -w -c $OUT/lib/library/x509.c -o $OUT/mbedtls/x509.o
-for f in aa_pb aa_link aa_session usb_libusb proc sound main; do
+for f in aa_pb aa_link aa_session usb_libusb wifi_link proc sound main; do
     $GCC $CF -std=gnu99 -c $f.c -o $OUT/$f.o
 done
-$GCC -o $OUT/aa-hu.exe $OUT/aa_pb.o $OUT/aa_link.o $OUT/aa_session.o $OUT/usb_libusb.o $OUT/proc.o $OUT/sound.o $OUT/main.o \
+$GCC -o $OUT/aa-hu.exe $OUT/aa_pb.o $OUT/aa_link.o $OUT/aa_session.o $OUT/usb_libusb.o $OUT/wifi_link.o $OUT/proc.o $OUT/sound.o $OUT/main.o \
     $OUT/mbedtls/*.o -lws2_32 -lbcrypt -static -lpthread
 cp ../pc/.venv/Lib/site-packages/libusb_package/libusb-1.0.dll $OUT/
 mkdir -p $OUT/certs && cp -r ../pc/certs/jvc $OUT/certs/

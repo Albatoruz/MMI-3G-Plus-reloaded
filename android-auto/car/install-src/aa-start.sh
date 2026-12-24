@@ -16,6 +16,47 @@ done
 [ -f $P/aa-disabled ] && exit 0
 mkdir -p $R && cd $R || exit 0
 [ -f stop ] && rm stop
+# Wireless (App connect > Setup, "wireless=1" in aa.conf beside aa-disabled): the car's own Bluetooth tells the phone the hotspot (aa-bt, memory only),
+# the phone then calls aa-hu on port 5288. USB keeps working at the same time.
+wifi=
+fw() {      # our rule for 5288 in the running rules only; Audi loads its own rules only some time after power-on, and may load them again later
+    f=${AASHM:-/dev/shmem}/aa-wifi.pf
+    pfctl -sr > $f.now 2> /dev/null
+    if grep 'label "mmi_aa"' $f.now > /dev/null; then rm -f $f.now; return 0; fi
+    [ "$(grep -c '^pass out ' $f.now)" = 1 ] || { rm -f $f.now; return 1; }
+    sed '/^pass out /i\
+pass in quick on uap0 inet proto tcp from 192.168.1.96/28 to 192.168.1.1 port = 5288 flags S/SA keep state label "mmi_aa"
+' $f.now > $f.next
+    pfctl -n -R -f $f.next > /dev/null 2>&1 && pfctl -R -f $f.next > /dev/null 2>&1
+    pfctl -sr 2> /dev/null | grep 'label "mmi_aa"' > /dev/null || { pfctl -R -f $f.now > /dev/null 2>&1; rm -f $f.now $f.next; return 1; }
+    rm -f $f.now $f.next; return 0
+}
+if grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
+    wifi="--wifi-too listen:5288"
+    echo "wireless: waiting for Audi's firewall rules" > $R/aa-wifi.txt
+    (   t0=$SECONDS; ok=
+        while [ ! -f $R/stop ] && [ ! -f $P/aa-disabled ]; do
+            if fw; then [ -z "$ok" ] && { ok=1; echo "wireless: firewall rule set $((SECONDS - t0)) s after the start" > $R/aa-wifi.txt; }
+            else [ -n "$ok" ] && { ok=; echo "wireless: firewall rule gone, waiting to set it again" > $R/aa-wifi.txt; }; fi
+            [ -n "$ok" ] && sleep ${AAFWWAIT:-30} || sleep ${AAFWSTEP:-5}
+        done
+    ) &
+    # the Bluetooth part: once Audi's Bluetooth program runs; again after an end, at most 10 times
+    (
+        b=0
+        while [ $b -lt 10 ] && [ ! -f $R/stop ] && [ ! -f $P/aa-disabled ]; do
+            pid=; k=0
+            while [ -z "$pid" ] || [ ! -e ${AADEV:-/dev}/scp_pss ] || [ ! -e ${AADEV:-/dev}/scp_nws ]; do
+                k=$((k + 1)); [ $k -gt 90 ] && exit 0
+                sleep 2
+                pid=$(pidin -F "%a %n" 2> /dev/null | grep PSSBSSProcess | sed -n '1s/^ *\([0-9]*\).*/\1/p')
+            done
+            [ $b = 0 ] && sleep ${AABTWAIT:-2}                       # early: a phone looks for Android Auto only when it connects to the car's Bluetooth
+            $D/aa-bt $pid 0 own >> $R/aa-bt.log 2>&1 < /dev/null
+            b=$((b + 1)); sleep ${AABTWAIT:-30}
+        done
+    ) &
+fi
 extra=
 fails=0
 while [ ! -f stop ] && [ ! -f $P/aa-disabled ]; do
@@ -31,7 +72,11 @@ while [ ! -f stop ] && [ ! -f $P/aa-disabled ]; do
     # the car's microphone for the assistant; a file named aa-no-mic beside aa-disabled = off
     mic=
     [ -f $D/aa-mic ] && [ ! -f $P/aa-no-mic ] && mic="--mic $D/aa-mic"
-    $D/aa-hu --screen $chip $snd $mic $extra --cert $D/certs/jvc --pages $D/pages.bin --settings $P/aa.conf --capture $R > aa.log 2>&1
+    # room per picture in the film, in KB (default in aa-hu): a number in the file aa-frame-kb beside aa-disabled
+    fkb=
+    [ -f $P/aa-frame-kb ] && fkb=$(cat $P/aa-frame-kb)
+    case "$fkb" in [1-9][0-9]|[1-2][0-9][0-9]) fkb="--frame-kb $fkb" ;; *) fkb= ;; esac
+    $D/aa-hu --screen $chip $snd $mic $wifi $fkb $extra --cert $D/certs/jvc --pages $D/pages.bin --settings $P/aa.conf --capture $R > aa.log 2>&1
     e=$?
     if [ -n "$chip" ]; then
         # after a crash: aa-chip notices it and puts everything back itself (about 5 s); "off" makes sure

@@ -2,8 +2,8 @@
 
 > **If you bought this software, you have been scammed. It is non-commercial and free for everyone.**
 
-> **Tested with one software version only: `HN+R_EU_AU_K0942_4`, in one Audi A8 D4.** Other versions are not blocked, because we want to know whether it
-> works there too, but it **might not work**. Install it only if you are **100 % sure that you can rescue your MMI yourself**, and make the rescue card first.
+> **Tested mainly with one software version: `HN+R_EU_AU_K0942_4`, in one Audi A8 D4** (a second A8 with `HN+R_EU_AU_K0900` runs v0.3). Other versions are not blocked,
+> because we want to know whether it works there too, but it **might not work**. Install it only if you are **100 % sure that you can rescue your MMI yourself**, and make the rescue card first.
 
 > **You need your own Android Auto head unit certificate** (`hu.crt` and `hu.key`). **None is included**, and we cannot give you one or help you find one.
 > Without it Android Auto cannot connect, and the install card stops before it changes anything.
@@ -26,11 +26,11 @@ Not sure? Try A: it compares the menu software before it changes anything, and s
 
 Everything from here to "In the car" is for way B.
 
-> **Status: the tool works on the PC and against a pretend MMI, but no full install with these cards has been done in a car yet.** The same changes to Audi's menu run
-> in one car (A8 D4), installed in another way. Do not be the first unless you can recover an MMI with a black screen.
+> **Status: the tool works on the PC and against a pretend MMI. The ready card ran once in a second car (started over SSH, not from the SD card).** The same changes to Audi's menu run
+> in the main test car, installed in another way. Do not be the first with a card from your PC unless you can recover an MMI with a black screen.
 
 ## Will it work for me?
-- MMI **3G+** (main unit 9411). Tested with software **HN+R_EU_AU_K0942_4** only. Others may work or not; the tool stops if the changes do not fit, but a fit on the PC is no proof for the car.
+- MMI **3G+** (main unit 9411). Tested with software **HN+R_EU_AU_K0942_4**, and v0.3 on **HN+R_EU_AU_K0900** (same menu software). Others may work or not; the tool stops if the changes do not fit, but a fit on the PC is no proof for the car.
 - The main menu layout of the A8 D4 has been tried in a car; other models with the same software have not.
 - No other modification of the menu start file. If something else changed it, the card refuses.
 
@@ -38,7 +38,7 @@ Everything from here to "In the car" is for way B.
 | | |
 |---|---|
 | Your MMI update | the unpacked folder with `metainfo2.txt` and `MU9411` |
-| The Android Auto program | `aa-hu`, `aa-chip`, `aa-sound`, `aa-mic`, `lmshow`, `aakeys`, `blank25.mp4`, `pages.bin`: `aa-program` in the release, or build it yourself, see [BUILDING.md](BUILDING.md) |
+| The Android Auto program | `aa-hu`, `aa-chip`, `aa-sound`, `aa-mic`, `aa-bt`, `lmshow`, `aakeys`, `blank25.mp4`, `pages.bin`: `aa-program` in the release, or build it yourself, see [BUILDING.md](BUILDING.md) |
 | Your own head unit certificate | `hu.crt` and `hu.key`. None is included, and none may be shared or asked for here |
 | Python 3 with Pillow, JDK **8** | on the PC |
 | [ASM 9](https://asm.ow2.io) | `asm`, `asm-tree`, `asm-analysis`, `asm-util` in `android-auto/tester/downloads/asm` |
@@ -74,6 +74,17 @@ Only want to know whether the changes would fit? Use `--check` instead of `--pro
 For help, describe the car, the software version and the last `RESULT:` line of `log.txt`. Read `report.txt` and `aa-log.txt` yourself before you
 share them: they can name your phone.
 
+## Wireless Android Auto
+New in v0.4, **off** until you switch it on. The MMI offers Android Auto over its own Bluetooth and hands the phone its Wi-Fi.
+1. App connect > Setup > "Wireless Android Auto": **On**. It takes effect at the **next MMI start**.
+2. **Forget the car's Wi-Fi on your phone** (`Audi…`), if it is saved. If the phone already knows it, Android Auto never starts wirelessly.
+3. Pair the phone with the MMI as usual (Bluetooth for music and calls). Android Auto on the phone must allow wireless.
+4. Restart the MMI and wait: Android Auto comes about 80 seconds after switching on, later starts take a few seconds.
+
+Switching it Off works the same way. USB works either way; while a wireless session runs, a phone on USB waits.
+
+Short sound cuts can happen: the phone shares one radio between Bluetooth and the car's 2.4 GHz Wi-Fi. Please report which phone you used.
+
 ## Known problems
 See "What does not work yet" in the [README](../README.md). Android Auto always believes the car is parked.
 
@@ -86,5 +97,6 @@ Day and night need the phone's Android Auto on "automatic".
 ## Settings without a new install
 Files in `/mnt/efs-persist/mmi3gplus` on the MMI: `aa-own-decoder` (any content) = do not use the video chip; `aa-sound` with the word `off` = no prompts,
 or `44100 150` = 50 % louder; `aa-no-mic` = the assistant does not get the
-car's microphone; `aa-film20` = the older picture film, which starts again every 12 minutes; `aa-disabled` = Android Auto off.
+car's microphone; `aa-film20` = the older picture film, which starts again every 12 minutes; `aa-disabled` = Android Auto off; `aa-frame-kb` with a number
+(80 to 160) = room per picture in KB, set by hand. `aa.conf` holds the Setup page's choices (`autostart=`, `wireless=`) and the room for pictures that the program chose by itself (`frame_kb=`).
 `aa-last.log` there holds the end of the last broken session.

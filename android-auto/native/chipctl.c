@@ -14,14 +14,16 @@
 #define NAP(x) usleep((x) * 1000)
 #endif
 #define PREP_S 40.0       /* checks, short film, values */
-#define SILENT_S 8.0
+static double silent_s(void) { static double s; const char *e; if (!s) { e = getenv("AA_CHIP_SILENT"); s = e && atof(e) > 0 ? atof(e) : 20.0; } return s; }     /* tests: AA_CHIP_SILENT */
+#define SILENT_S (silent_s()) /* a busy MMI (100 % for seconds) can keep the player from answering: 11 s seen on a second car */
 #define HIDE_S 2.0
-enum { OFF, RUN, ENDING, CLEAN, DEAD };
+enum { OFF, RUN, ENDING, CLEAN, DEAD, STALLED };   /* STALLED: it stopped answering, we wait for it to end, then it may take over again */
 static const char *prog, *blank, *film;
 static int st = DEAD, linked, want, ready, shown, prepared, unusable, ended, fails, told_show, told_ready, reported_dead;
 static int over, told_over;
 static double born, last_t, last_out, hide_at, next_start, shown_at;
 static proc_t *p; static pthread_t th; static int have_th;
+static proc_t *old_p; static pthread_t old_th; static int stalls; static double stalled_at;
 /* the reader thread only fills these */
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static char q[32][16]; static int qn, at_end;
@@ -65,6 +67,7 @@ void chip_again(void) { if (st == RUN && shown) order("again"); }
 int chip_shown(void) { return shown; }
 int chip_quick(void) { return st == RUN && prepared && ready; }
 int chip_dead(void) { return st == DEAD; }
+int chip_stalled(void) { return st == STALLED; }
 
 static void failed(const char *why)
 {
@@ -76,6 +79,17 @@ int chip_tick(void)
 {
     char l[32][16]; int i, n, end, ev = 0; double t = aa_uptime();
     if (st == DEAD) { if (reported_dead) return 0; reported_dead = 1; return CHIP_DEAD; }
+    if (st == STALLED) {                            /* our own decoder shows the picture meanwhile */
+        pthread_mutex_lock(&mx); end = at_end; pthread_mutex_unlock(&mx);
+        if (end) {
+            pthread_join(old_th, 0); proc_stop(old_p, 0); old_p = 0;
+            st = OFF; next_start = t + 3; fails = 0;
+            aa_log("chip: the stuck player has ended: the video chip may take over again");
+            return CHIP_BACK;
+        }
+        if (t - stalled_at > 120) { st = DEAD; reported_dead = 1; aa_log("chip: the stuck player does not end: our own decoder until the next start"); }
+        return 0;
+    }
     if (st == OFF) {
         if (linked && want && t >= next_start) { if (launch("run")) failed("no process"); else st = RUN; }
         return st == DEAD ? (reported_dead = 1, CHIP_DEAD) : 0;
@@ -116,7 +130,10 @@ int chip_tick(void)
     if (t - last_out > (st == RUN && prepared ? SILENT_S : PREP_S)) {
         aa_log("chip: no answer for %.0f s", t - last_out);
         /* it may hang inside a driver, where nothing can end it: leave it alone, never wait for it */
-        proc_leave(p); p = 0; have_th = 0; shown = prepared = 0; st = DEAD; reported_dead = 1;
+        proc_leave(p); shown = prepared = 0;
+        if (have_th && stalls < 2) { old_p = p; old_th = th; st = STALLED; stalled_at = t; stalls++; aa_log("chip: waiting for it to end (%d)", stalls); }
+        else { st = DEAD; reported_dead = 1; }
+        p = 0; have_th = 0;
         ev |= CHIP_LOST | CHIP_DEAD;
     }
     return ev;

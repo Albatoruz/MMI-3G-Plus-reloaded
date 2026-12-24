@@ -47,10 +47,14 @@ static char capdir[512] = ".";
 #include "chipctl.h"
 #include "lmshow.h"
 #include "livefile.h"
+#include "avilive.h"
 #include "fbscreen.h"
 #endif
 static int screen;                   /* draw the picture ourselves (fbscreen.c) */
 static int autostart = 1;            /* open Android Auto when the phone connects (kept in the settings file) */
+static int frame_kb;                 /* the film's room per picture, raised to 160 by itself once a phone sends a bigger one (settings file) */
+static int bigger;                   /* 1 = exit for a start with the bigger film */
+static int wireless;                 /* the start script starts the wireless part (car's Bluetooth + Wi-Fi) at the next MMI start (settings file) */
 static int wanted;                   /* App-Connect is open */
 static int page = -1;                 /* App-Connect page on the screen: 0 = connect a phone, 1 = Setup */
 static int row;                      /* its focused row */
@@ -283,7 +287,8 @@ static void settings_load(void)
 {
     char l[80]; FILE *f = settings ? fopen(settings, "r") : 0;
     if (!f) return;
-    while (fgets(l, sizeof l, f)) sscanf(l, "autostart=%d", &autostart);
+    while (fgets(l, sizeof l, f)) { sscanf(l, "autostart=%d", &autostart); sscanf(l, "wireless=%d", &wireless); sscanf(l, "frame_kb=%d", &frame_kb); }
+    wireless = !!wireless;
     fclose(f);
 }
 static int settings_save(void)                  /* new file first: a power cut never leaves half a file */
@@ -292,7 +297,8 @@ static int settings_save(void)                  /* new file first: a power cut n
     if (!settings) return -1;
     snprintf(t, sizeof t, "%s.new", settings);
     if (!(f = fopen(t, "w"))) return -1;
-    ok = fprintf(f, "autostart=%d\n", autostart) > 0;
+    ok = fprintf(f, "autostart=%d\nwireless=%d\n", autostart, wireless) > 0;
+    if (ok && frame_kb > 0) ok = fprintf(f, "frame_kb=%d\n", frame_kb) > 0;
     if (fclose(f)) ok = 0;
 #ifdef _WIN32
     remove(settings);
@@ -309,9 +315,9 @@ static int on_screen(void)
 }
 static void tell_state(int always)                    /* one line whenever something changed, and on request */
 {
-    char b[100];
+    char b[120];
     int i;
-    snprintf(b, sizeof b, "status phone=%d open=%d autostart=%d page=%d row=%d cover=%d sound=%d\n", linked, on_screen(), autostart, page, row, covered, snd_wanted());
+    snprintf(b, sizeof b, "status phone=%d open=%d autostart=%d page=%d row=%d cover=%d wireless=%d sound=%d\n", linked, on_screen(), autostart, page, row, covered, wireless, snd_wanted());
     for (i = 0; i < CLIENTS; ++i) {
         if (!cl[i].used || (!always && !strcmp(b, cl[i].told))) continue;
         strcpy(cl[i].told, b); send(cl[i].s, b, (int)strlen(b), 0);
@@ -322,7 +328,7 @@ static void show_page(int p, int r)
 {
     page = p; row = r;
 #ifdef AA_SCREEN
-    if (screen && p >= 0 && fbs_page(p == 2 ? PG_START : p ? PG_SETUP + 2 * r + !!autostart : PG_CONNECT)) aa_log("page %d not shown", p);
+    if (screen && p >= 0 && fbs_page(p == 2 ? PG_START : p ? PG_SETUP + 4 * r + 2 * !!autostart + wireless : wireless ? PG_CONNECT_W : PG_CONNECT)) aa_log("page %d not shown", p);
 #endif
 }
 static void window_over(int on)                 /* one of Audi's small windows is alone on Audi's layer / gone */
@@ -341,14 +347,27 @@ static void open_view(int on)
 #ifdef AA_SCREEN
     if (!on) window_over(0);
     if (screen) { fbs_allow(on); if (!on) fbs_hide(); }
-    if (chip) chip_want(on);
+    if (chip || chip_stalled()) chip_want(on);
 #endif
+}
+/* "wifi-session" in the capture folder exists while a phone's Wi-Fi session runs (aa-bt reads it) */
+static void wifi_flag(int on)
+{
+    char p[600]; FILE *f;
+    snprintf(p, sizeof p, "%s/wifi-session", capdir);
+    if (!on) { remove(p); return; }
+    if ((f = fopen(p, "w")) != 0) { fputs("1\n", f); fclose(f); }
 }
 static void phone_exit(void) { aa_log("exit chosen in Android Auto"); open_view(0); tell_state(0); }
 static void set_auto(int on)
 {
     autostart = on;
     aa_log("setting: autostart %d%s", autostart, settings_save() ? ", NOT saved" : "");
+}
+static void set_wireless(int on)
+{
+    wireless = !!on;
+    aa_log("setting: wireless %d (from the next MMI start)%s", wireless, settings_save() ? ", NOT saved" : "");
 }
 /* the knob on a page */
 static void page_key(const char *c)
@@ -358,9 +377,11 @@ static void page_key(const char *c)
     if (page == 0) {
         if (ok) show_page(1, 0);
         else if (back) open_view(0);
-    } else if (back || (ok && row == 1)) show_page(0, 0);
-    else if (ok) { set_auto(!autostart); show_page(1, 0); }
-    else if ((fwd && row == 0) || (rev && row == 1)) show_page(1, !row);
+    } else if (back || (ok && row == 2)) show_page(0, 0);
+    else if (ok && row == 0) { set_auto(!autostart); show_page(1, 0); }
+    else if (ok && row == 1) { set_wireless(!wireless); show_page(1, 1); }
+    else if (fwd && row < 2) show_page(1, row + 1);
+    else if (rev && row > 0) show_page(1, row - 1);
 }
 /* 1 = done here, 0 = for the session (out may have been replaced) */
 static int own_command(char *out, size_t n)
@@ -416,6 +437,11 @@ static int own_command(char *out, size_t n)
         return 1;
     }
     if (!strcmp(out, "status")) { tell_state(1); return 1; }
+    if (!strcmp(out, "wireless on") || !strcmp(out, "wireless off")) {
+        set_wireless(!strcmp(out, "wireless on"));
+        if (page > 0) show_page(page, row);
+        return 1;
+    }
     if (!strcmp(out, "autostart on") || !strcmp(out, "autostart off")) {
         set_auto(!strcmp(out, "autostart on"));
         if (page > 0) show_page(page, row);
@@ -434,7 +460,7 @@ static int own_command(char *out, size_t n)
 static int poll_cmd(char *out, size_t n)
 {
 #ifdef AA_SCREEN
-    if (chip) {
+    if (chip || chip_stalled()) {
         int ev, m = LM_HMI;
         chip_ready(linked && livefile_ready());
         ev = chip_tick();
@@ -445,7 +471,19 @@ static int poll_cmd(char *out, size_t n)
             chip = 0; page = -1; fbs_decoder(1); if (linked) fbs_session(); fbs_allow(wanted);
             if (linked && wanted) { snprintf(out, n, "refresh"); return 1; }
         }
+        if (ev & CHIP_BACK) {                         /* the stuck player has ended: the chip again, same session, no replug */
+            aa_log("chip: the video chip takes over again");
+            chip = 1; fbs_decoder(0); page = -1; if (linked) livefile_resync(); fbs_hide();
+            if (linked && wanted) { snprintf(out, n, "refresh"); return 1; }
+        }
         if ((ev & CHIP_LOST) && chip && wanted) { open_view(0); if (linked) { snprintf(out, n, "pause"); return 1; } }
+    }
+    if (live && !bigger && avilive_sample < 160 * 1024L && livefile_too_big() > 0) {     /* a phone like the S25 Ultra: room for it from now on, start again once */
+        long need = livefile_too_big() * 5 / 4 / 1024;              /* a quarter more, in 16 KB steps, at most 160 (160 for everyone was too much while driving) */
+        need = (need + 15) / 16 * 16; if (need <= avilive_sample / 1024) need = avilive_sample / 1024 + 16; if (need > 160) need = 160;
+        frame_kb = (int)need; bigger = 1;
+        aa_log("film: a picture of %ld bytes did not fit: %d KB a picture from now on%s, Android Auto starts again", livefile_too_big(), frame_kb, settings_save() ? " (NOT saved)" : "");
+        snprintf(out, n, "quit"); return 1;
     }
     if (live && (chip || !screen) && (!screen || wanted) && livefile_want_key()) { snprintf(out, n, "refresh"); return 1; }
 #endif
@@ -523,9 +561,11 @@ static void usage(void)
         "  --live PATH    (MMI) offer the live picture as the video file PATH, no video.h264\n"
         "  --chip PROG BLANK  with --screen and --live: the video chip shows the picture (aa-chip, blank25.mp4)\n"
         "  --screen       (MMI) draw the picture ourselves on the whole screen (800x480, no margins)\n"
-        "  --settings F   settings file of the App-Connect menu (autostart=0/1); without it: autostart, nothing saved\n"
+        "  --settings F   settings file of the App-Connect menu (autostart=0/1, wireless=0/1); without it: autostart, nothing saved\n"
         "  --pages F      (MMI) App-Connect and Setup pages (pages.bin)\n"
         "  --resume       open again if the phone is back within a minute (after a broken session)\n"
+        "  --wifi ADDR    over Wi-Fi instead of USB: the phone's head unit server; 192.168.1.* looks for it\n"
+        "  --wifi-too listen:PORT  USB as usual, and a phone may also call over Wi-Fi (the wireless start)\n"
         "  --no-usb       tests: only answer commands, never look for a phone\n"
         "  --record N     with --screen: record the first N seconds as video.h264\n"
         "  --par N        pixel width / height x 10000; 10667 = the screen is 16:9 although it has 800x480 points\n"
@@ -542,7 +582,7 @@ static void usage(void)
 int main(int argc, char **argv)
 {
     static char crt[600], key[600];
-    const char *certdir = "certs/jvc";
+    const char *certdir = "certs/jvc", *wifi = 0;
     aa_opts_t o; aa_sinks_t s; aa_transport_t t;
     int was_open = 0;
 #ifdef AA_SCREEN
@@ -581,10 +621,13 @@ int main(int argc, char **argv)
 #endif
         else if (!strcmp(argv[i], "--pages") && i + 1 < argc) pages_file = argv[++i];
 #ifdef AA_SCREEN
-        else if (!strcmp(argv[i], "--film20")) livefile_20min = 1;      /* the older film that starts again every 18 minutes */
+        else if (!strcmp(argv[i], "--film20")) livefile_20min = 1;
+        else if (!strcmp(argv[i], "--frame-kb") && i + 1 < argc) avilive_sample = atol(argv[++i]) * 1024;   /* room per picture in the film (default 80) */      /* the older film that starts again every 18 minutes */
 #endif
         else if (!strcmp(argv[i], "--resume")) resume_until = 60;
         else if (!strcmp(argv[i], "--no-usb")) no_usb = 1;
+        else if (!strcmp(argv[i], "--wifi") && i + 1 < argc) { wifi = argv[++i]; aa_ping = 1; }
+        else if (!strcmp(argv[i], "--wifi-too") && i + 1 < argc) aa_wifi_too = argv[++i];
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) settings = argv[++i];
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) rec_s = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--unacked") && i + 1 < argc) o.unacked = atoi(argv[++i]);
@@ -607,8 +650,14 @@ int main(int argc, char **argv)
     aa_log("helpers: video %s, speech %s, system %s, mic %s", video_cmd ? "yes" : "-", speech_cmd ? "yes" : "-",
            system_cmd ? "yes" : "-", mic_cmd || mic_prog ? "yes" : "-");
     settings_load();
+    wifi_flag(0);                        /* left over from a crash */
+#ifdef AA_SCREEN
+    if (frame_kb >= 48 && frame_kb <= 256 && frame_kb * 1024L > avilive_sample) avilive_sample = frame_kb * 1024L;
+    if (live) aa_log("film: %ld KB a picture", avilive_sample / 1024);
+#endif
     aa_hidden = 1; aa_idle = quit_waiting; aa_exit = phone_exit;
     cmd_listen(port);
+    aa_tls_prepare(o.crt, o.key);        /* now, not when a phone calls: a busy MMI after power-on needs seconds for it */
 #ifdef AA_SCREEN
     if (live && livefile_start(live, (o.res == 2 ? 1280 : 800) - o.margin_w, (o.res == 2 ? 720 : 480) - o.margin_h, 30, lead, aa_log)) return 1;
 #endif
@@ -621,7 +670,12 @@ int main(int argc, char **argv)
         int r;
         ++n;
         if (n != told) aa_log("=== session %d: waiting for the phone ===", told = n);
-        r = no_usb ? (aa_nap(60), -3) : aa_usb_open(&t, 60);
+        aa_via_wifi = 0;
+        if (wifi) r = aa_wifi_open(&t, wifi, 5277, 60);
+        else if (no_usb) r = aa_wifi_too ? aa_wifi_open(&t, aa_wifi_too, 5277, 60) : (aa_nap(60), -3);
+        else { r = aa_usb_open(&t, 60); if (r == -1 && aa_wifi_too && !quit_waiting()) r = aa_wifi_open(&t, aa_wifi_too, 5277, 2); }
+        aa_ping = wifi || aa_via_wifi;      /* the Wi-Fi sign of life only where it came over Wi-Fi */
+        if (!r && aa_via_wifi) wifi_flag(1);      /* aa-bt gives this phone no new start while it runs */
         if (r) {
             if (quit_waiting() || (!loop && !(r == -3 && pages_file))) break;
             if (r == -3) n--;                /* same session number, App-Connect's page stays */
@@ -631,7 +685,8 @@ int main(int argc, char **argv)
         if (aa_link_init(&t)) { aa_log("out of memory"); break; }
 #ifdef AA_SCREEN
         if (screen) fbs_session();
-        if (chip) { livefile_session(); chip_link(1); }
+        if (chip || chip_stalled()) { livefile_session(); chip_link(1); }
+        if (screen) fbs_grace(12);
 #endif
         {   int before = wanted;
             linked = 1;
@@ -640,7 +695,7 @@ int main(int argc, char **argv)
         }
         r = aa_session_run(&o, &s, poll_cmd);
 #ifdef AA_SCREEN
-        if (chip) chip_link(0);
+        if (chip || chip_stalled()) chip_link(0);
 #endif
         snd_end();
         linked = 0; was_open = wanted && r != 1;
@@ -651,8 +706,10 @@ int main(int argc, char **argv)
 #endif
         aa_link_free();
         t.close(t.ctx);
+        wifi_flag(0);
         aa_log("=== session %d ended: %s ===", n, r == 1 ? "quit" : r == 0 ? "clean" : "phone gone / error");
         if (r == 1 || !loop) break;
+        if (wifi || aa_via_wifi) { if (aa_nap(2)) break; continue; }
         /* AA on the phone does not restart on a still-plugged accessory: wait for the replug
            (aa_usb_open also tries the CIC's AOA restart first) */
         aa_log("loop: unplug the phone, then plug it in again (or send 'quit')");
@@ -681,5 +738,5 @@ int main(int argc, char **argv)
     if (vproc) proc_stop(vproc, 0);       /* EOF to the viewer: it writes its clips, window stays */
     aa_log("aa-hu exit after %d session(s)", n);
     if (logf) fclose(logf);
-    return was_open ? 10 : 0;               /* 10: start again with --resume */
+    return was_open || bigger ? 10 : 0;     /* 10: start again with --resume */
 }
