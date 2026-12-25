@@ -80,6 +80,10 @@ public class AppConnectPatcher implements Opcodes {
         atReturns(m, () -> list(var(ALOAD, 0), call(OURS + "Sound", "manager", "(Lde/audi/atip/audio/HMIAudioManager;)V"))); stack(m, 1);
         m = method("de/audi/tghu/navi/app/a", "updateExternLightActive", "(ZI)V");
         m.instructions.insert(list(var(ILOAD, 1), var(ILOAD, 2), call(OURS + "DayNight", "light", "(ZI)V"))); stack(m, 2);
+        cluster();
+        // driving or parked: the speed above which Audi locks its TV pictures
+        m = method("de/audi/atip/sysapp/SysApp", "updateTVVelocityThreshold", "(ZI)V");
+        m.instructions.insert(list(var(ILOAD, 1), var(ILOAD, 2), call(OURS + "Drive", "video", "(ZI)V"))); stack(m, 2);
         windows();
 
         for (ClassNode c : done.values()) for (MethodNode x : c.methods) for (AbstractInsnNode i : x.instructions.toArray())
@@ -114,6 +118,23 @@ public class AppConnectPatcher implements Opcodes {
         if (n != 1) throw new IllegalStateException(n + " draws"); stack(m, 5);
         m = method(h, "swapBuffers", "()V");
         atReturns(m, () -> list(var(ALOAD, 0), new FieldInsnNode(GETFIELD, h, "terminalID", "I"), call(w, "swapped", "(I)V")));
+    }
+    /** Android Auto's turn-by-turn in Audi's cluster: Audi's guidance state and distance are asked through Cluster first. */
+    static void cluster() throws IOException {
+        String cs = "de/audi/tghu/navi/app/cluster/ClusterService", vm = "de/audi/tghu/navi/app/cluster/ClusterViewMode",
+            rc = "de/audi/tghu/navi/app/command/DSIResponseContainer", cl = OURS + "Cluster", dn = "Lorg/dsi/ifc/navigation/DistanceToNextManeuver;";
+        after(method(cs, "c", "()V"), rc, "isRgActive", call(cl, "rg", "(Z)Z"));
+        after(method(vm, "refreshRGState", "()V"), rc, "isRgActive", call(cl, "rg", "(Z)Z"));
+        after(method(cs, "refreshDistanceToNextManeuver", "()V"), rc, "getDistanceToNextManeuver", call(cl, "distance", "(" + dn + ")" + dn));
+        MethodNode m = method(cs, "updateRGIString", "([S)V");
+        m.instructions.insert(list(var(ALOAD, 1), call(cl, "record", "([S)V"))); stack(m, 1);
+    }
+    /** our call right after the one call of owner.name in m (its result goes through ours) */
+    static void after(MethodNode m, String owner, String name, MethodInsnNode ours) {
+        int n = 0;
+        for (AbstractInsnNode i : m.instructions.toArray())
+            if (i instanceof MethodInsnNode && ((MethodInsnNode) i).owner.equals(owner) && ((MethodInsnNode) i).name.equals(name)) { m.instructions.insert(i, ours); n++; }
+        if (n != 1) throw new IllegalStateException(m.name + ": " + n + " calls of " + name);
     }
     /** the listener type in switchContext's signature, taken from the class itself */
     static String listener() throws IOException {

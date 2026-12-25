@@ -3,7 +3,7 @@
 
   python make_card.py --firmware FOLDER --program FOLDER --cert FOLDER [--out FOLDER]
 
---firmware  your unpacked MMI update (the folder with metainfo2.txt and MU9411)
+--firmware  your unpacked MMI update (the folder with metainfo2.txt and MU9411, or its MU folder of another number)
 --program   the built Android Auto program: aa-hu, aa-chip, aa-sound, aa-mic, lmshow, aakeys, aa-bt, blank25.mp4, pages.bin
 --cert      your own head unit certificate: hu.crt and hu.key
 --rescue    only the rescue card: needs nothing else, holds no Audi files
@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 H = os.path.dirname(os.path.abspath(__file__)); TOP = os.path.dirname(H); JAVA_DIR = os.path.join(TOP, "java")
 OURS = "org/mmi3gplus/"; BUNDLE = 90
 # Software we have really looked at. key = SHA-256 of lsd.jxe, start = cksum of lsd.sh, menu = cksum of lsd.jxe
-KNOWN = {"b53b562f17a783b3065c71119e81e25cce1a8e0b47b67e8395e972ff59beefe5": dict(name="HN+R K0942", start="3702683410 3682", menu="518341705 28149423", classes=10)}
+KNOWN = {"b53b562f17a783b3065c71119e81e25cce1a8e0b47b67e8395e972ff59beefe5": dict(name="HN+R K0942", start="3702683410 3682", menu="518341705 28149423", classes=13)}
 
 def stop(msg): print("\nSTOPPED:", msg); sys.exit(1)
 def step(msg): print("\n==", msg, flush=True)
@@ -60,8 +60,12 @@ def from_firmware(folder, tmp):
     sys.path.insert(0, os.path.join(H, "convert"))
     from pcmexplorer.efs import EfsImage
     from pcmexplorer.firmware import FirmwareImage
-    mu = os.path.join(folder, "MU9411")
-    if not os.path.isdir(mu): stop("no MU9411 folder in %s: choose the folder that holds metainfo2.txt" % folder)
+    # MU9411 here; other updates number it differently (a tester's HN+_EU_AU3G_K0942_3): the one MU folder with the menu software's parts
+    mus = [d for d in sorted(glob.glob(os.path.join(glob.escape(folder), "MU*"))) if os.path.isdir(os.path.join(d, "ifs-root")) and os.path.isdir(os.path.join(d, "efs-system"))]
+    mu = os.path.join(folder, "MU9411") if os.path.isdir(os.path.join(folder, "MU9411")) else mus[0] if len(mus) == 1 else None
+    if not mu: stop(("no MU folder with ifs-root and efs-system in %s: choose the folder that holds metainfo2.txt" % folder) if not mus else
+                    "more than one MU folder in %s (%s): tell us which one your MMI uses" % (folder, ", ".join(os.path.basename(d) for d in mus)))
+    if os.path.basename(mu) != "MU9411": print("  using %s (not MU9411)" % os.path.basename(mu))
     want = {"lsd.jxe": ("ifs-root", FirmwareImage), "lsd.sh": ("efs-system", EfsImage)}; got = {}
     for name, (part, kind) in want.items():
         for img in sorted(glob.glob(os.path.join(glob.escape(mu), part, "*", "default", part + ".?fs"))):
@@ -220,7 +224,7 @@ READ THIS FIRST
 - Tested in ONE car: Audi A8 D4, software HN+R_EU_AU_K0942_4. A full install with this card has not been done in a car yet.
 - It looks at the menu software itself, not at the version name. If yours is different it changes nothing and says so;
   then make a card from your own update files on a PC (docs/TESTERS.md in the project).
-- Android Auto believes the car is always parked. Do not operate it while driving. No warranty.
+- Android Auto gets its driving restrictions while the car moves, but do not operate it while driving. No warranty.
 
 1. Copy everything in this folder to the top level of an empty FAT32 card.
 2. Put YOUR OWN Android Auto head unit certificate into the folder "certificate": hu.crt and hu.key (PEM).
@@ -242,7 +246,9 @@ def public_card(a, info, put, pay, jxe):
     pay = {n: b for n, b in pay.items() if not n.startswith("program/certs/")}; pay[MADE[0]] = jar.getvalue()
     want = {n: pay[n] for n in MADE}; patch, mine, changed, own = delta.make(src, want)
     if delta.apply(src, patch) != want: stop("the differences do not give the same files")
-    text = [x for x in re.findall(rb"[ -~]{12,}", own) if b"mmi3gplus" not in x]
+    # our own longer texts (checked one by one): everything else of 12 letters or more could be Audi's and must not be on the card
+    ours = {b"Android Auto", b"/fs/tmpfs/aa/rgi.txt"}
+    text = [x for x in re.findall(rb"[ -~]{12,}", own) if b"mmi3gplus" not in x and x not in ours]
     if text: stop("text that is not ours would be on the public card: %r" % text[:3])
     print("  differences: %d bytes, %d of our own, %d changed, for files of %d bytes" % (len(patch), mine, changed, sum(map(len, want.values()))))
     f = os.path.join(a.public, "install-card"); put = dict(put, COUNT=str(len(pay)))
@@ -280,7 +286,7 @@ def main():
         sha = hashlib.sha256(rd(jxe)).hexdigest(); info = KNOWN.get(sha)
         if info: print("  known software:", info["name"])
         else:
-            info = dict(name="another software version, menu " + sha[:12], start=cksum(rd(lsdsh)), menu=cksum(rd(jxe)), classes=10)
+            info = dict(name="another software version, menu " + sha[:12], start=cksum(rd(lsdsh)), menu=cksum(rd(jxe)), classes=13)
             print("\n  *** THIS SOFTWARE VERSION HAS NEVER BEEN TRIED IN A CAR. It may not work, and the menu may stay black.\n  *** Install it only if you are 100 % sure that you can recover your MMI yourself.\n  menu SHA-256", sha)
         if cksum(rd(lsdsh)) != info["start"]: stop("the update's start file is not the expected one")
         t = rd(lsdsh).decode("latin-1").replace("\r\n", "\n")

@@ -42,6 +42,7 @@ int aa_nap(double seconds);
 extern void (*aa_exit)(void);
 extern volatile int aa_hidden;
 void aa_night(int on);                  /* dark or light map; may come before a session */
+void aa_driving(int on);                /* above Audi's TV lock speed: Android Auto's driving restrictions; may come before a session */
 
 /* ---- protobuf writer / reader ---- */
 typedef struct { unsigned char b[4096]; size_t n; } pb_t;
@@ -57,7 +58,7 @@ int pb_get_u(const unsigned char *d, size_t n, int field, uint64_t *out);
 
 /* ---- link: frames + TLS ---- */
 enum { CH_CONTROL = 0, CH_INPUT = 1, CH_SENSOR = 2, CH_VIDEO = 3, CH_MEDIA = 4, CH_SPEECH = 5,
-       CH_SYSTEM = 6, CH_MIC = 7, CH_MAX = 8 };
+       CH_SYSTEM = 6, CH_MIC = 7, CH_NAV = 8, CH_MAX = 9 };
 enum { F_FIRST = 1, F_LAST = 2, F_COMPLETE = 3, F_CONTROL = 4, F_ENC = 8 };
 
 typedef struct aa_msg { int ch, flags, id; const unsigned char *body; size_t n; } aa_msg_t;
@@ -81,6 +82,7 @@ typedef struct aa_sinks {
     int (*mic_open)(void);                         /* 0 = microphone available and started */
     int (*mic_chunk)(unsigned char *out);          /* 1 = one MIC_CHUNK copied (non-blocking) */
     void (*mic_close)(void);
+    void (*nav)(const char *line);                 /* the phone's turn-by-turn, one text line (may be NULL) */
 } aa_sinks_t;
 
 /* ---- session ---- */

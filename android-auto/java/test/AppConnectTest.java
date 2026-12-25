@@ -45,6 +45,24 @@ public class AppConnectTest {
         ok("20 quick presses: slowest sent after " + worst + " ms", worst < 40);
         ack(o, got); got.clear(); AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 16, 1, 1, 0)); AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 16, 1, 1, 0)); Thread.sleep(150);
         ok("volume wheel: Audi's, and we step back once", count(got, "yield") == 1); ack(o, got); Thread.sleep(100);
+        // steering wheel voice button (18; held: 23), with a phone connected
+        got.clear(); boolean v1 = AppConnect.pressed(key(18)); Thread.sleep(80); boolean v2 = count(got, "search") == 0; boolean v3 = AppConnect.released(key(18)); Thread.sleep(150);
+        ok("voice button short: ours, the assistant ('search') on letting go", v1 && v2 && v3 && count(got, "search") == 1); ack(o, got); got.clear();
+        Field rp = AppConnect.class.getDeclaredField("pttReplay"); rp.setAccessible(true);
+        boolean h1 = AppConnect.pressed(key(18)), h2 = !AppConnect.pressed(key(23)), posted = rp.getBoolean(null);
+        if (!posted) rp.setBoolean(null, true);    // on the PC Audi's event queue is not there: as if our copy had been posted
+        boolean h4 = !AppConnect.pressed(key(18)), h3 = !AppConnect.released(key(18)); Thread.sleep(150);
+        System.out.println("    (our copy of the press posted on this PC: " + posted + ")");
+        ok("voice button held: Audi gets the held key, our copy of the press and the release; no assistant", h1 && h2 && h4 && h3 && count(got, "search") == 0);
+        got.clear(); boolean s1 = AppConnect.pressed(key(18)), s2 = AppConnect.released(key(18)); Thread.sleep(150);
+        ok("  and the next short press is the assistant again", s1 && s2 && count(got, "search") == 1); ack(o, got); got.clear();
+        // driving or parked
+        Drive.video(true, 1); Thread.sleep(150); boolean d1 = count(got, "drive 1") == 1; Drive.video(true, 1); Drive.video(false, 0); Thread.sleep(150);
+        ok("driving: 'drive 1' once; the same again and an invalid value send nothing", d1 && count(got, "drive 1") == 1 && count(got, "drive 0") == 0);
+        Drive.video(false, 1); Thread.sleep(150); ok("parked again: 'drive 0'", count(got, "drive 0") == 1); ack(o, got); got.clear();
+        // turn-by-turn lines from aa-hu: Audi's cluster is not there on the PC, the connection must go on
+        say(o, "nav status 1"); say(o, "nav turn 8 0 0 Main Street"); say(o, "nav dist 250 20"); say(o, "status phone=1 open=1"); Thread.sleep(200);
+        ok("nav lines do not disturb the connection", AppConnect.isConnected() && AppConnect.isOpen());
         AppConnect.pressed(key(17)); Thread.sleep(3500); ok("no answer for 3.5 s: still ours", AppConnect.pressed(key(17))); Thread.sleep(800);
         ok("no answer for 4.3 s: buttons are Audi's again", !AppConnect.pressed(key(17)) && !AppConnect.isOpen() && !turn(0));
         s.close(); ss.close(); Thread.sleep(300);
@@ -59,6 +77,18 @@ public class AppConnectTest {
     public static void main(String[] a) throws Exception {
         ok("Audi's KeyEvent keeps the key number", code(17) == 17 && new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0).getKeyCode() == 17 && new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0).getDirection() == 1);
         ok("program not running: keys stay Audi's", !press(17) && !turn(0) && !press(15));
+        Method rgi = Class.forName("org.mmi3gplus.appconnect.Cluster").getDeclaredMethod("rgi", new Class[] { int.class, int.class, int.class }); rgi.setAccessible(true);
+        String[][] arrows = { { "8 0 0", "220 2 13 192" }, { "7 0 0", "220 2 13 64" }, { "36 0 0", "220 2 13 0" }, { "6 0 0", "220 2 13 224" }, { "9 0 0", "220 2 13 96" },
+            { "11 0 0", "220 2 25 64" }, { "26 0 0", "220 3 19 192 255" }, { "24 0 0", "220 3 15 192 192" }, { "30 0 0", "220 2 29 0" }, { "39 0 0", "220 1 3" },
+            { "35 2 180", "220 4 21 0 128 192" }, { "35 1 90", "220 3 21 192 128" }, { "35 3 270", "220 5 21 64 128 192 0" }, { "31 2 180", "220 3 21 0 192" }, { "0 0 0", "220 2 11 255" } };
+        boolean arrowsOk = true;
+        for (int i = 0; i < arrows.length; i++) {
+            String[] q = arrows[i][0].split(" "); short[] r = (short[]) rgi.invoke(null, new Object[] { new Integer(q[0]), new Integer(q[1]), new Integer(q[2]) });
+            StringBuffer b = new StringBuffer(); for (int k = 0; k < r.length; k++) b.append(k == 0 ? "" : " ").append(r[k]);
+            if (!b.toString().equals(arrows[i][1])) { arrowsOk = false; System.out.println("    arrow " + arrows[i][0] + " -> " + b + ", wanted " + arrows[i][1]); }
+        }
+        ok("cluster arrows: turns, U-turn, fork, ramp, roundabouts, destination, unknown", arrowsOk);
+
         AppConnect.open(); ok("program not running: App-Connect does not open", !AppConnect.isOpen());
         File cfg = new File("aa.conf"), out = new File("aa-hu.txt"); cfg.delete();
         Process p = new ProcessBuilder(a[0], "--no-usb", "--loop", "--cert", new File(new File(a[0]).getParentFile(), "certs/jvc").getPath(), "--capture", ".", "--settings", cfg.getPath()).redirectErrorStream(true).redirectOutput(out).start();

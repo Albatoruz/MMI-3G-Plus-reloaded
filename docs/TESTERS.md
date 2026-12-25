@@ -81,12 +81,14 @@ New in v0.4, **off** until you switch it on. The MMI offers Android Auto over it
 3. Pair the phone with the MMI as usual (Bluetooth for music and calls). Android Auto on the phone must allow wireless.
 4. Restart the MMI and wait: Android Auto comes about 80 seconds after switching on, later starts take a few seconds.
 
+**If wireless does not connect:** check **TEL > Settings > WLAN**: it must be switched on and **visible**. No WLAN entry there: check whether the MMI has the WLAN hardware (green menu: "wlan running" stays off). Without it, wireless Android Auto is not possible natively; USB works.
+
 Switching it Off works the same way. USB works either way; while a wireless session runs, a phone on USB waits.
 
 Please report which phone you used and how it went.
 
 ## Known problems
-See "What does not work yet" in the [README](../README.md). Android Auto always believes the car is parked.
+See "What does not work yet" in the [README](../README.md). Android Auto gets its driving restrictions while the car moves, but do not operate it while driving.
 
 ## No voice from Waze or Maps?
 Prompts use the path and the volume of Audi's own navigation voice. In the MMI's sound settings, set **Voice guidance** to "complete", check

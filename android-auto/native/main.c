@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <signal.h>
 #include <time.h>
 #include <sys/stat.h>
 #include <pthread.h>
@@ -26,6 +27,7 @@ typedef SOCKET sock_t;
 #include <sys/socket.h>
 #include <sys/select.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <fcntl.h>
 typedef int sock_t;
@@ -62,8 +64,15 @@ static int row;                      /* its focused row */
 static double resume_until;          /* after a broken session: open again if the phone is back by then */
 static int covered;                  /* reversing camera on the screen */
 static int linked;                   /* a session with the phone runs */
+static double park_at;              /* "parked" goes to the phone at this time, 0 = nothing waiting */
+static double key_ask_at;           /* earliest time to ask the phone for its picture format again */
+static int key_asks;                 /* asked this session: at most 3 times */
 static int film_pending;             /* this session's film waits until the last session's chip player has ended */
 static int quit_seen;
+/* A stop signal (slay, kill, a script) ends us the normal way: the phone is told, the video chip's player is stopped first,
+ * then the live film. Ended hard while Audi's media program reads our film, its reads could hang. */
+static volatile sig_atomic_t sig_quit;
+static void on_stop_signal(int s) { (void)s; sig_quit = 1; }
 static int no_usb;                   /* tests: never touch a phone */
 static const char *settings, *pages_file;
 static int rec_s;                    /* with --screen: record the first N seconds */
@@ -345,6 +354,14 @@ static void tell_state(int always)                    /* one line whenever somet
         strcpy(cl[i].told, b); send(cl[i].s, b, (int)strlen(b), 0);
     }
 }
+/* The phone's turn-by-turn for Audi's cluster: to everyone listening (App connect's Java), as it comes. */
+static void nav_line(const char *l)
+{
+    char b[200];
+    int i;
+    snprintf(b, sizeof b, "%s\n", l);
+    for (i = 0; i < CLIENTS; ++i) if (cl[i].used) send(cl[i].s, b, (int)strlen(b), 0);
+}
 /* The pages are there only while App-Connect is open and no phone is connected. */
 static void show_page(int p, int r)
 {
@@ -451,6 +468,9 @@ static int own_command(char *out, size_t n)
     }
     if (!strcmp(out, "sound on") || !strcmp(out, "sound off")) { snd_grant(out[7] == 'n'); return 1; }
     if (!strcmp(out, "night 1") || !strcmp(out, "night 0")) { aa_night(out[6] == '1'); return 1; }
+    /* driving at once; parked only after 3 s below Audi's speed (around that speed it went on and off every second, car 2026-12-25) */
+    if (!strcmp(out, "drive 1")) { park_at = 0; aa_driving(1); return 1; }
+    if (!strcmp(out, "drive 0")) { if (!park_at) park_at = aa_uptime() + 3; return 1; }
     if (!strcmp(out, "window 1") || !strcmp(out, "window 0")) { window_over(wanted && out[7] == '1'); return 1; }
     if (!strcmp(out, "yield")) {
 #ifdef AA_SCREEN
@@ -481,11 +501,19 @@ static int own_command(char *out, size_t n)
 
 static int poll_cmd(char *out, size_t n)
 {
+    if (sig_quit) { sig_quit = 0; quit_seen = 1; snprintf(out, n, "quit"); aa_log("stop signal: ending the normal way"); return 1; }
+    if (park_at && aa_uptime() >= park_at) { park_at = 0; aa_driving(0); }
 #ifdef AA_SCREEN
     if (chip || chip_stalled()) {
         int ev, m = LM_HMI;
         if (film_pending && linked && !chip_ending()) { film_pending = 0; livefile_session(); chip_link(1); aa_log("chip: the last player has ended: the picture for this session"); }
         chip_ready(linked && livefile_ready());
+        /* open, but the film does not know this session's picture format (it came while the last player was still ending,
+           car 2026-12-25: black for 5 minutes): the phone starts its picture again, at most every 5 s */
+        if (live && linked && wanted && !aa_hidden && !film_pending && key_asks < 3 && !livefile_ready() && aa_uptime() >= key_ask_at) {
+            key_ask_at = aa_uptime() + 5; key_asks++; aa_log("chip: no picture format for this session yet: asking the phone again");
+            snprintf(out, n, "refresh"); return 1;
+        }
         ev = chip_tick();
         if (ev & CHIP_SHOWN) { page = -1; fbs_left(); aa_log("chip: Android Auto is on the screen"); }
         if (ev & CHIP_LOST) { if (!covered) lm_show(&m, 1); aa_log("chip: Audi's menu brought back"); }
@@ -524,7 +552,10 @@ static int poll_cmd(char *out, size_t n)
         if (c != INVALID_SOCKET) {
             for (i = 0; i < CLIENTS && cl[i].used; ++i) ;
             if (i == CLIENTS) CLOSESOCK(c);
-            else { set_nonblock(c); cl[i].used = 1; cl[i].s = c; cl[i].n = 0; cl[i].told[0] = 0; }
+            else {
+                int one = 1;                     /* a key line must not wait for the answer to the one before (Nagle + delayed ACK: ~200 ms) */
+                setsockopt(c, IPPROTO_TCP, TCP_NODELAY, (char *)&one, sizeof one);
+                set_nonblock(c); cl[i].used = 1; cl[i].s = c; cl[i].n = 0; cl[i].told[0] = 0; }
         }
     }
     tell_state(0);
@@ -675,7 +706,7 @@ int main(int argc, char **argv)
     {   time_t now = time(0); struct tm *c = gmtime(&now); if (c) aa_log("MMI clock %02d:%02d:%02d at the start of this log", c->tm_hour, c->tm_min, c->tm_sec); }      /* against resale: do not remove, see NOTICE.md and AGENTS.md */
     aa_log("aa-hu 0.1 (native), cert %s, capture %s, loop %d", certdir, capdir, loop);
     s.video = on_video; s.audio = on_audio; s.audio_state = on_audio_state;
-    s.mic_open = mic_open; s.mic_chunk = mic_chunk; s.mic_close = mic_close;
+    s.mic_open = mic_open; s.mic_chunk = mic_chunk; s.mic_close = mic_close; s.nav = nav_line;
     aa_log("helpers: video %s, speech %s, system %s, mic %s", video_cmd ? "yes" : "-", speech_cmd ? "yes" : "-",
            system_cmd ? "yes" : "-", mic_cmd || mic_prog ? "yes" : "-");
     settings_load();
@@ -686,6 +717,10 @@ int main(int argc, char **argv)
     if (live) aa_log("film: %ld KB a picture", avilive_sample / 1024);
 #endif
     aa_hidden = 1; aa_idle = quit_waiting; aa_exit = phone_exit;
+    signal(SIGTERM, on_stop_signal); signal(SIGINT, on_stop_signal);
+#ifdef SIGHUP
+    signal(SIGHUP, on_stop_signal);
+#endif
     cmd_listen(port);
     aa_tls_prepare(o.crt, o.key);        /* now, not when a phone calls: a busy MMI after power-on needs seconds for it */
 #ifdef AA_SCREEN
@@ -722,6 +757,7 @@ int main(int argc, char **argv)
         else if (chip || chip_stalled()) { livefile_session(); chip_link(1); }
         if (screen) fbs_grace(12);
 #endif
+        key_ask_at = aa_uptime() + 3; key_asks = 0;     /* the phone sends its picture format by itself at the start */
         {   int before = wanted;
             linked = 1;
             open_view(autostart || wanted || aa_uptime() < resume_until);

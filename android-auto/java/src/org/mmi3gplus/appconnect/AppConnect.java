@@ -1,5 +1,7 @@
 package org.mmi3gplus.appconnect;
 
+import de.audi.tghu.fwhmi.EventQueue;
+import de.audi.tghu.fwhmi.IRootWindowImpl;
 import de.audi.atip.hmi.event.KeyEvent;
 import de.audi.atip.hmi.event.WheelButtonEvent;
 import de.audi.atip.hmi.model.IntegerListCell;
@@ -20,9 +22,13 @@ import java.util.Vector;
  */
 public final class AppConnect implements Runnable {
     static final int PORT = 5300;
+    static final String SOURCE_NAME = "Android Auto";   // its row in Media > Source
     static final int SOURCE_LIST = 21413;          // Media > Source: Audi's "Jukebox" list, our row is its second
     /** KbdHandlerDSI key numbers. */
     static final int KNOB = 17, NW = 9, SW = 10, NE = 11, SE = 12, BACK = 15;
+    /** The steering wheel voice button, and Audi's own key for holding it (KbdHandlerDSI: raw 19/50 -> 18, held -> 23). */
+    static final int PTT = 18, PTT_HELD = 23;
+    static final int KEY_PRESSED = 10401;          // Audi's event ids (KbdHandlerDSI)
     static final int PAD_1 = 43, PAD_6 = 48;       // the touchpad's six fields
     static final int CAMERA = 3, CAMERA2 = 27;     // display contexts of the reversing camera
 
@@ -32,7 +38,7 @@ public final class AppConnect implements Runnable {
 
     private static final Vector queue = new Vector();
     private static String view, cover;             // newest wish, never dropped: "show"/"hide", "cover"
-    private static String sound, night;            // the same for "sound on/off" and "night 0/1"
+    private static String sound, night, drive;     // the same for "sound on/off", "night 0/1" and "drive 0/1"
     private static String window;                  // the same for "window 0/1" (Windows)
     private static long menuAt;                    // when Audi's menu is to be painted again, 0 = not
     private static long again1, again2, uncoverAt; // when to send, 0 = not
@@ -41,6 +47,9 @@ public final class AppConnect implements Runnable {
     private static int viewSeq;                    // status lines before this answer are out of date
     private static long asked;                     // when the oldest unanswered seq was sent, 0 = none
     private static final boolean[] down = new boolean[64];
+    private static boolean pttHeld;                // the voice button was held: it is Audi's voice control
+    private static boolean pttReplay;              // the press we hand to Audi is on its way: let it through
+    private static int pttTerminal;
     private static volatile boolean open, connected, camera;
     private static int cameras;                    // bit per terminal that shows the camera
     private static boolean started;
@@ -89,6 +98,14 @@ public final class AppConnect implements Runnable {
     static void night(boolean on) {
         synchronized (queue) {
             night = on ? "night 1" : "night 0";
+            queue.notifyAll();
+        }
+    }
+
+    /** Driving or parked (Drive). */
+    static void drive(boolean on) {
+        synchronized (queue) {
+            drive = on ? "drive 1" : "drive 0";
             queue.notifyAll();
         }
     }
@@ -218,6 +235,9 @@ public final class AppConnect implements Runnable {
             if (k >= 0 && k < down.length) {
                 down[k] = false;
             }
+            if (k == PTT || k == PTT_HELD) {
+                return voiceButton(k, e.getTerminalID());
+            }
             if (!open && connected && isModuleKey(k)) {
                 view("hide");                      // whatever we believe: Audi's screen is wanted, so ours goes
             }
@@ -255,10 +275,54 @@ public final class AppConnect implements Runnable {
         }
     }
 
+    /**
+     * Steering wheel voice button while a phone is connected (any screen): a short press starts the phone's assistant
+     * when it is let go, held it is Audi's voice control as before. Without a phone it stays Audi's.
+     */
+    private static boolean voiceButton(int k, int terminal) {
+        if (k == PTT_HELD) {
+            if (down[PTT] && !pttHeld) {
+                pttHeld = true;                    // Audi did not get the press: it gets it now, and its release later
+                pttReplay = true;
+                try {
+                    EventQueue.getEventSink().postEvent(new KeyEvent(IRootWindowImpl.getInstance(pttTerminal), KEY_PRESSED,
+                        System.currentTimeMillis(), PTT, pttTerminal));
+                } catch (Throwable t) {
+                    pttReplay = false;             // its voice control stays off this time
+                }
+            }
+            return false;                          // the held key itself goes to Audi as always
+        }
+        if (pttReplay) {
+            pttReplay = false;                     // our copy of the press: Audi's voice control starts
+            return false;
+        }
+        pttTerminal = terminal;
+        down[PTT] = false;
+        if (!connected || silent()) {
+            return false;
+        }
+        pttHeld = false;
+        down[PTT] = true;
+        return true;
+    }
+
     /** The release belongs to whoever got the press. */
     public static boolean released(KeyEvent e) {
         try {
             int k = e.getKeyCode();
+            if (k == PTT && down[PTT]) {
+                down[PTT] = false;
+                boolean held = pttHeld;
+                pttHeld = false;
+                if (held) {
+                    return false;                  // Audi got the press, so it gets the release
+                }
+                if (connected) {
+                    send("search");                // the phone's voice key: the assistant
+                }
+                return true;
+            }
             if (k >= 0 && k < down.length && down[k]) {
                 down[k] = false;
                 return true;
@@ -367,10 +431,12 @@ public final class AppConnect implements Runnable {
                 return;
             }
             m.setMaxRows(2);
-            int[] v = { 11, 0, 68, 2, 1, 1, 0, 0, 0 };     // as Audi's own row, [5] = usable
+            // as Audi's own row, [5] = usable. [4] picks the line style: 1 (Audi's) shows the name of source type [0], "Jukebox";
+            // 2 shows the text of cell [1] (MediaScreenBag2, list 21413: line description 3, column mapping {8, 6, 1, 7})
+            int[] v = { 11, 0, 68, 2, 2, 1, 0, 0, 0 };
             ListCell[] row = new ListCell[v.length];
             for (int i = 0; i < v.length; i++) {
-                row[i] = i == 1 ? (ListCell) new TextListCell("App connect") : new IntegerListCell(v[i]);
+                row[i] = i == 1 ? (ListCell) new TextListCell(SOURCE_NAME) : new IntegerListCell(v[i]);
             }
             m.addRow(row);
         } catch (Throwable t) {
@@ -428,6 +494,7 @@ public final class AppConnect implements Runnable {
         }
         menuNow();
         Sound.wanted(false);                       // the program is gone: the music gets its volume back
+        Cluster.end();
         try {
             if (s != null) {
                 s.close();
@@ -447,6 +514,11 @@ public final class AppConnect implements Runnable {
 
     private static void read() throws Exception {
         Socket s = new Socket("127.0.0.1", PORT);
+        try {
+            s.setTcpNoDelay(true);                 // a button must not wait for the answer to the one before (~200 ms)
+        } catch (Throwable t) {
+            // slower, still works
+        }
         BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), "ISO-8859-1"), 256);
         synchronized (queue) {
             socket = s;
@@ -454,11 +526,19 @@ public final class AppConnect implements Runnable {
             queue.addElement(camera ? "cover" : "uncover");
             queue.addElement("status");
             night = DayNight.isNight() ? "night 1" : "night 0";
+            drive = Drive.isDriving() ? "drive 1" : "drive 0";
             queue.notifyAll();
         }
         String line;
         while ((line = in.readLine()) != null) {
+            if (line.startsWith("nav ")) {
+                Cluster.line(line);
+                continue;
+            }
             if (line.startsWith("status ")) {
+                if (line.indexOf(" phone=0") > 0) {
+                    Cluster.end();
+                }
                 connected = true;
                 Sound.wanted(line.indexOf(" sound=1") > 0);
                 synchronized (queue) {
@@ -501,6 +581,10 @@ public final class AppConnect implements Runnable {
                     if (night != null) {
                         b.append(night).append('\n');
                         night = null;
+                    }
+                    if (drive != null) {
+                        b.append(drive).append('\n');
+                        drive = null;
                     }
                     if (view != null) {
                         b.append(view).append('\n');

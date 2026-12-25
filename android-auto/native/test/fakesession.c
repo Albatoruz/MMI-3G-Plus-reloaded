@@ -20,11 +20,13 @@ static int phone(void) { return !access("phone", 0); }
 static void gone(void *c) { }
 int aa_usb_open(aa_transport_t *t, int wait_s) { double e = aa_uptime() + wait_s; while (aa_uptime() < e) { if (phone()) { t->close = gone; if (!access("wifi", 0)) aa_via_wifi = 1; return 0; } if (aa_nap(.05)) return -3; } return -3; }
 void aa_night(int on) { aa_log("fake: phone gets night %d", on); }
+void aa_driving(int on) { (void)on; }
 int aa_usb_state(void) { return phone(); }
 int aa_link_init(aa_transport_t *t) { return 0; }
 void aa_link_free(void) { }
 int livefile_start(const char *p, int w, int h, int f, int l, void (*log)(const char *, ...)) { return 0; }
-void livefile_push(const unsigned char *d, int n) { params = 1; pushed++; }
+/* like the real film: the picture format is known once a parameter set (NAL 7) has come in this session */
+void livefile_push(const unsigned char *d, int n) { int i; for (i = 0; i + 4 < n; i++) if (!d[i] && !d[i + 1] && d[i + 2] == 1 && (d[i + 3] & 31) == 7) params = 1; pushed++; }
 void livefile_session(void) { params = 0; }
 void livefile_resync(void) { note_resync++; }
 long livefile_too_big(void) { long n = 0; FILE *g = fopen("toobig", "r"); if (g) { if (fscanf(g, "%ld", &n) != 1) n = 0; fclose(g); } return n; }

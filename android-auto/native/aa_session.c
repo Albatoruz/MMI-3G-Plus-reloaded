@@ -60,6 +60,12 @@ static void sd_response(void)
         pb_u(&sub, 1, 1); pb_u(&sub, 2, i == 0 ? 1 : 2); pb_msg(&sub, 3, &cfg); pb_u(&sub, 5, 1);
         pb_u(&ch, 1, i == 0 ? CH_SPEECH : CH_SYSTEM); pb_msg(&ch, 3, &sub); pb_msg(&sd, 1, &ch);
     }
+    /* navigation status: turn, road and distance for Audi's cluster. 500 ms at most, the image variant (100x100, 16 bit)
+     * as Google's desktop head unit offers it; we use only the text and numbers. */
+    pb_init(&ch); pb_init(&sub); pb_init(&cfg);
+    pb_u(&sub, 1, 500); pb_u(&sub, 2, 1);
+    pb_u(&cfg, 1, 100); pb_u(&cfg, 2, 100); pb_u(&cfg, 3, 16); pb_msg(&sub, 3, &cfg);
+    pb_u(&ch, 1, CH_NAV); pb_msg(&ch, 8, &sub); pb_msg(&sd, 1, &ch);
     /* microphone descriptor (requests refused in this first native version) */
     pb_init(&ch); pb_init(&sub); pb_init(&cfg);
     pb_u(&cfg, 1, 16000); pb_u(&cfg, 2, 16); pb_u(&cfg, 3, 1);
@@ -78,12 +84,20 @@ volatile int aa_hidden;
 void (*aa_exit)(void);
 static void focus(int mode) { pb_t p; pb_init(&p); pb_u(&p, 1, (unsigned)mode); pb_u(&p, 2, 0); send_pb(CH_VIDEO, AV_FOCUS_IND, &p); }
 
+static int driving, drive_running;
 static void sensor_events(void)
 {
     pb_t ev, s; pb_init(&ev); pb_init(&s);
-    pb_u(&s, 1, 0); pb_msg(&ev, 13, &s);
+    pb_u(&s, 1, driving ? 31u : 0u); pb_msg(&ev, 13, &s);      /* 31 = all restrictions, 0 = none (parked) */
     send_pb(CH_SENSOR, SENSOR_EVENT, &ev);
-    aa_log("tx sensor event: driving status unrestricted (parked)");
+    aa_log("tx sensor event: driving status %s", driving ? "restricted (driving)" : "unrestricted (parked)");
+}
+void aa_driving(int on)
+{
+    on = !!on;
+    if (on == driving) return;
+    driving = on;
+    if (drive_running) sensor_events();
 }
 
 static int night, running;
@@ -193,6 +207,86 @@ static void av(const aa_msg_t *m)
     }
 }
 
+/* first length-delimited field (string or message); 1 = found */
+static int pb_get_b(const unsigned char *d, size_t n, int field, const unsigned char **o, size_t *on)
+{
+    size_t i = 0;
+    while (i < n) {
+        uint64_t key = 0, v = 0; int sh = 0;
+        while (i < n) { key |= (uint64_t)(d[i] & 0x7f) << sh; sh += 7; if (!(d[i++] & 0x80)) break; }
+        switch ((int)(key & 7)) {
+        case 0: while (i < n && (d[i++] & 0x80)) ; break;
+        case 2:
+            sh = 0; while (i < n) { v |= (uint64_t)(d[i] & 0x7f) << sh; sh += 7; if (!(d[i++] & 0x80)) break; }
+            if (v > n - i) return 0;
+            if ((int)(key >> 3) == field) { *o = d + i; *on = (size_t)v; return 1; }
+            i += (size_t)v; break;
+        case 1: i += 8; break;
+        case 5: i += 4; break;
+        default: return 0;
+        }
+    }
+    return 0;
+}
+/* road names for one text line: no line breaks or tabs, at most 120 bytes */
+static void road_of(const unsigned char *s, size_t n, char *out, size_t on)
+{
+    size_t i, k = 0;
+    for (i = 0; i < n && k + 1 < on && k < 120; ++i) out[k++] = s[i] < 32 ? ' ' : (char)s[i];
+    out[k] = 0;
+}
+/* The legacy turn event (protocol 1.1): event + side -> the NavigationManeuver number of the newer messages */
+static int maneuver_of(int ev, int side)
+{
+    int r = side == 2;
+    switch (ev) {
+    case 1: return 1; case 2: return 2;
+    case 3: return r ? 6 : 5; case 4: return r ? 8 : 7; case 5: return r ? 10 : 9; case 6: return r ? 12 : 11;
+    case 7: return r ? 16 : 15; case 8: return r ? 24 : 23; case 9: return r ? 26 : 25;
+    case 10: return side == 1 ? 27 : r ? 28 : 29;
+    case 11: return 30; case 12: return 31; case 13: return side == 1 ? 33 : 35; case 14: return 36;
+    case 16: return 37; case 17: return 38; case 19: return side == 1 ? 41 : r ? 42 : 39;
+    }
+    return 0;
+}
+static char nav_last[200];             /* the phone repeats itself: only changes go on */
+static void nav_message(const aa_msg_t *m)
+{
+    char line[200], road[128] = "";
+    uint64_t a = 0, b = 0, c = 0;
+    const unsigned char *f, *g; size_t fn, gn;
+    if (!S->nav) return;
+    switch (m->id) {
+    case 0x8003:                        /* status: 0 unavailable, 1 active, 2 inactive, 3 rerouting */
+        pb_get_u(m->body, m->n, 1, &a); snprintf(line, sizeof line, "nav status %u", (unsigned)a); break;
+    case 0x8004:                        /* next turn (1.1): road 1, side 2, event 3, (image 4), turn number 5, angle 6 */
+        if (pb_get_b(m->body, m->n, 1, &f, &fn)) road_of(f, fn, road, sizeof road);
+        b = 3; pb_get_u(m->body, m->n, 2, &b); pb_get_u(m->body, m->n, 3, &a);
+        { uint64_t ex = 0, an = 0; pb_get_u(m->body, m->n, 5, &ex); pb_get_u(m->body, m->n, 6, &an);
+          snprintf(line, sizeof line, "nav turn %d %u %u %s", maneuver_of((int)a, (int)b), (unsigned)ex, (unsigned)an, road); }
+        break;
+    case 0x8005:                        /* distance (1.1): metres 1, seconds 2 */
+        pb_get_u(m->body, m->n, 1, &a); pb_get_u(m->body, m->n, 2, &b);
+        snprintf(line, sizeof line, "nav dist %u %u", (unsigned)a, (unsigned)b); break;
+    case 0x8006:                        /* state (1.6+): step 1 { maneuver 1 { type 1, exit 2, angle 3 }, road 2 { name 1 } } */
+        if (!pb_get_b(m->body, m->n, 1, &f, &fn)) return;
+        if (pb_get_b(f, fn, 1, &g, &gn)) { pb_get_u(g, gn, 1, &a); pb_get_u(g, gn, 2, &b); pb_get_u(g, gn, 3, &c); }
+        if (pb_get_b(f, fn, 2, &g, &gn) && pb_get_b(g, gn, 1, &g, &gn)) road_of(g, gn, road, sizeof road);
+        snprintf(line, sizeof line, "nav turn %u %u %u %s", (unsigned)a, (unsigned)b, (unsigned)c, road); break;
+    case 0x8007:                        /* position (1.6+): step distance 1 { distance 1 { metres 1 }, seconds 2 } */
+        if (!pb_get_b(m->body, m->n, 1, &f, &fn)) return;
+        if (pb_get_b(f, fn, 1, &g, &gn)) pb_get_u(g, gn, 1, &a);
+        pb_get_u(f, fn, 2, &b);
+        snprintf(line, sizeof line, "nav dist %u %u", (unsigned)a, (unsigned)b); break;
+    default:
+        aa_log("nav: message 0x%04x (%u bytes) not used", m->id, (unsigned)m->n); return;
+    }
+    if (!strcmp(line, nav_last)) return;
+    snprintf(nav_last, sizeof nav_last, "%s", line);
+    aa_log("%s", line);
+    S->nav(line);
+}
+
 /* returns 0 to go on, 1 to end the session */
 static int handle(const aa_msg_t *m)
 {
@@ -231,9 +325,10 @@ static int handle(const aa_msg_t *m)
     if (m->ch == CH_SENSOR && m->id == SENSOR_START_REQ) {
         v = 13; pb_get_u(m->body, m->n, 1, &v);
         pb_u(&r, 1, 0); send_pb(CH_SENSOR, SENSOR_START_RESP, &r);
-        if (v == 10) { running = 1; night_event(); } else sensor_events();
+        if (v == 10) { running = 1; night_event(); } else { drive_running = 1; sensor_events(); }
         return 0;
     }
+    if (m->ch == CH_NAV && !(m->flags & F_CONTROL)) { nav_message(m); return 0; }
     if (m->ch == CH_INPUT && m->id == INPUT_BINDING_REQ) {
         pb_u(&r, 1, 0); send_pb(CH_INPUT, INPUT_BINDING_RESP, &r); aa_log("input binding accepted"); return 0;
     }
@@ -301,7 +396,7 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char
     aa_msg_t m;
     int r, quit = 0;
     double last;
-    O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0;
+    O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0; drive_running = 0; nav_last[0] = 0;
     memset(sess_id, 0, sizeof sess_id);
     /* 1. version */
     if (aa_send(CH_CONTROL, M_VER_REQ, vb, 4, 0)) { aa_log("send version failed"); return -1; }

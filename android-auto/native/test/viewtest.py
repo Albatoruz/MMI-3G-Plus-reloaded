@@ -87,6 +87,7 @@ for ms, stuck in ((5000, 0), (16000, 1)):
 # 5 over Wi-Fi the phone calls again within a second while the last player still ends (car 2026-12-25: starting the film at once made it hang)
 open("wifi", "w").close(); r = Run("slowend", 1, 5397); r.phone(1)
 ck("Wi-Fi session: Android Auto on the screen", r.wait(lambda: last() == ["37"], 6) is not None, layers())
+ck("  a normal session never asks the phone for its picture format again", "asking the phone again" not in log(), log()[-300:])
 r.phone(0); time.sleep(.3); r.phone(1)
 ck("  the phone is back within a second: a new session, same program", r.wait(lambda: "=== session 2: waiting" in log() and log().count("fake: session") >= 2, 5) is not None, log()[-400:])
 ck("  the film waits for the old player", "still ending: the picture follows" in log(), log()[-400:])
@@ -94,5 +95,6 @@ t = r.wait(lambda: "the last player has ended" in log(), 8); ck("  it ended: the
 ck("  and Android Auto is on the screen again through the chip", r.wait(lambda: last() == ["37"] and len([l for l in layers() if l == "chip run"]) >= 2, 8) is not None, layers())
 L = layers(); ends = [i for i, l in enumerate(L) if l == "chip end"]; runs = [i for i, l in enumerate(L) if l == "chip run"]
 ck("  the new player started only after the old one ended", len(runs) >= 2 and ends and ends[0] < runs[1], L)
+n = log().count("asking the phone again"); ck("  its picture format had gone by meanwhile: the phone was asked again %d time(s), at most 3" % n, 1 <= n <= 3, log()[-400:])
 r.end(); os.remove("wifi")
 print("RESULT", "%d FAILED" % bad if bad else "all ok"); sys.exit(bad)

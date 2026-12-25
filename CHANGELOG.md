@@ -4,6 +4,23 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## 2026-12-25, v0.5 Beta
+**New**
+- Media > Source: the row is called "Android Auto" (it showed "Jukebox"); its icon is still Audi's Jukebox one (car)
+- The steering wheel's voice button starts the phone's assistant with a short press while a phone is connected (car)
+- Android Auto knows when the car drives: above the speed where Audi locks its own video pictures it gets its driving restrictions (car, short drive)
+- Turn arrow, street and distance from Android Auto in the instrument cluster, through Audi's own cluster code; Audi's own route guidance has priority (car, short drive; roundabouts not tried)
+
+**Fixed**
+- Buttons no longer wait for the answer to the one before (up to about 200 ms) (PC)
+- A stop signal ends the program the normal way, so Audi's media program is never left waiting on it (PC)
+- Black picture after the MMI woke up and the phone reconnected within a second: the phone's picture format went by while the last video player was still ending. The phone is now asked for it again, at most 3 times per connection; a normal connection never asks (car log, PC test)
+- Driving status no longer switches on and off every second around the speed limit: "parked" after 3 s below it (car log)
+
+**Known:** holding the steering wheel voice button does not start Audi's own voice control yet (car)
+
+**Tester tool:** finds the update's MU folder by itself, also when its number is not 9411 (a tester's HN+_EU_AU3G_K0942_3)
+
 ## 2026-12-25, v0.4.1 Beta: a small wireless correction
 Tested in one car unless marked. Reasons: [docs/WIRELESS-START.md](docs/WIRELESS-START.md).
 
