@@ -6,6 +6,8 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <process.h>
+#define getpid _getpid
 #define CLOSE closesocket
 #define AGAIN (WSAGetLastError() == WSAEWOULDBLOCK || WSAGetLastError() == WSAEINPROGRESS)
 #else
@@ -26,7 +28,16 @@
 #define COUNT 16
 
 static struct { int s; } L = { -1 };
-const char *aa_wifi_too; int aa_via_wifi;
+const char *aa_wifi_too; int aa_via_wifi; char aa_wifi_ready[600];
+/* aa-bt tells the phone to call only while this file says that we listen: after a session we start again and need ~20 s first (car, 2026-12-25) */
+void aa_wifi_ready_mark(int on)
+{
+    static int marked; FILE *f;
+    if (!aa_wifi_ready[0] || on == marked) return;
+    marked = on;
+    if (!on) { remove(aa_wifi_ready); return; }
+    if ((f = fopen(aa_wifi_ready, "w")) != 0) { fprintf(f, "%d\n", (int)getpid()); fclose(f); }
+}
 
 static int wait_s(int s, int wr, int ms)
 {
@@ -93,9 +104,11 @@ static int answer(aa_transport_t *t, int port, int wait)
         if (bind(door, (struct sockaddr *)&a, sizeof a) || listen(door, 2)) { aa_log("Wi-Fi: port %d is taken", port); CLOSE(door); door = -1; aa_nap(2); return -1; }
         nonblock(door); aa_log("Wi-Fi: waiting for the phone's call on port %d", port);
     }
+    aa_wifi_ready_mark(1);
     do {
         n = sizeof a; s = (int)accept(door, (struct sockaddr *)&a, &n);
         if (s >= 0) {
+            aa_wifi_ready_mark(0);
             nonblock(s); setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char *)&one, sizeof one);
             L.s = s; t->ctx = &L; t->send = w_send; t->recv = w_recv; t->close = w_close;
             aa_log("Wi-Fi: the phone calls from %s", inet_ntoa(a.sin_addr)); aa_via_wifi = 1; return 0;

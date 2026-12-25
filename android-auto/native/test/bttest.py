@@ -8,8 +8,9 @@ for i in range(struct.unpack_from("<H", raw, 44)[0]):
 PREC, PREJ, PREJ2, ROOM = 0x15f834, 0x15e308, 0x15e320, 0x1f2e00
 struct.pack_into("<I", img, PREC, 0x153990); struct.pack_into("<I", img, PREJ, 0x11b5c8); struct.pack_into("<I", img, PREJ2, 0x11b65c); orig = bytes(img)
 A = 0x153993; R = 0x11b5c8; AA = bytes.fromhex("4de17a0052cb11e6bdf40800200c9a66"); ADDR = "02:00:00:AA:00:01"
-def check(n, ok):
+def check(n, ok, more=""):
     global bad; print("ok  " if ok else "BAD ", n); bad += not ok
+    if not ok and more: print(more)
 def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=None):
     f = os.path.join(d, "lib"); b = bytearray(orig)
     if change: b[change] ^= 1
@@ -18,7 +19,7 @@ def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=N
     def hang_up():
         try: p.stdin.close()
         except OSError: pass
-    threading.Timer(7 if mode == "drop" else 2.5, hang_up).start()          # no alarm() on the PC
+    threading.Timer(7 if mode in ("drop", "refuseonce") else 27 if mode == "nocall" else 14 if mode == "long" else 2.5, hang_up).start()          # no alarm() on the PC
     p.stdin.write(creds.encode()); out = []; t = threading.Thread(target=lambda: out.append(p.stdout.read())); t.start()
     closes = []; opens = []; dropped = []; os.environ["AABT_SESSION_FLAG"] = os.path.join(d, "wifi-session"); calls = []; calls_bths = []; got = b""; during = None; buf = ""; told = False; pend = None; inq = []; seen = []
     def ans(s, step=9999):
@@ -53,6 +54,7 @@ def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=N
                 if mode == "full": ans("RESP AABT:%s %s handle=0 error=BSS_SPPCRD_ERROR_NO_FREE_INSTANCE" % (i, f_)); continue
                 ans("RESP AABT:%s %s handle=2 error=BSS_SPPCRD_ERROR_NONE" % (i, f_)); request()
             elif f_ == "BSS_SPPCRD_Connect" and mode == "refuse1" and not seen: seen.append(m); ans("RESP AABT:%s BSS_BTHS_Connect error=BSS_BTHS_ERROR_DEFAULT" % i); request()
+            elif f_ == "BSS_SPPCRD_Connect" and mode == "refuseonce" and not seen: seen.append(m); ans("RESP AABT:%s BSS_BTHS_Connect error=BSS_BTHS_ERROR_DEFAULT" % i)
             elif f_ == "BSS_SPPCRD_Connect": seen.append(m); got = b""; told = False; ans("RESP AABT:%s %s error=BSS_SPPCRD_ERROR_NONE" % (i, f_.replace("SPPCRD", "BTHS") if "BSS_BTHS_" in m else f_))
             elif f_ == "BSS_SPPCRD_Read": pend = i; give()
             elif f_ == "BSS_SPPCRD_Write":
@@ -62,6 +64,9 @@ def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=N
                 elif got[len(first):][:4][2:4] == b"\0\3" and len(got) > len(first) + 4 and not inq and not told:
                     told = True
                     data(b"\0\2\0\7\x18\0\0\2\0\6\x08\0"); data(b"\0\3\0\x08abc")
+                if mode == "long" and b"\0\3\0\x09abc" in got and not dropped:            # a long Wi-Fi session; the phone knocks again in it
+                    dropped.append(1); fl = os.path.join(d, "wifi-session"); open(fl, "w").write("1\n"); ans("EVNT AABT NOISE x=1"); time.sleep(8.5)
+                    seen.append("knock in the session"); request(); time.sleep(1.5); os.remove(fl); ans("EVNT AABT NOISE x=2")
                 if mode == "drop" and b"\0\3\0\x09abc" in got and not dropped:            # a Wi-Fi session runs, then ends
                     dropped.append(1); fl = os.path.join(d, "wifi-session"); open(fl, "w").write("1\n"); ans("EVNT AABT NOISE x=1"); time.sleep(2.6); os.remove(fl); ans("EVNT AABT NOISE x=2")
                 if mode == "again" and len(seen) == 1 and b"\0\3\0\x09abc" in got: ans("EVNT AABT BSS_%s_DISCONNECTED handle=2," % "BTHS" + " reason=BSS_DISCONNECT_REASON_REMOTE_TERMINATION"); pend = None; inq.clear(); request()
@@ -80,12 +85,41 @@ for mode in ("plain", "split", "again", "bths", "refuse1"):
     check(mode + ": password and address never printed (also not in hex)", "secret12" not in o and b"secret12".hex().upper() not in o.upper() and ADDR not in o and "00:11:22" not in o and "TestNet".encode().hex().upper() not in o.upper())
     if mode == "plain": print(o)
 DURING = du
+HF = os.path.join(d, "mmi-starting"); os.environ["AABT_HOLD_FLAG"] = HF; open(HF, "w").write("starting\n")
+e, o, c, g, du, end, st, (seen, cb, cl, op) = run("plain")
+check("the MMI is still starting: the knock is not answered, nothing sent to the phone", not seen and not g and "still starting" in o and end == st)
+os.remove(HF)
 fl = os.path.join(d, "wifi-session"); open(fl, "w").write("1\n"); os.environ["AABT_SESSION_FLAG"] = fl
 e, o, c, g, du, end, st, (seen, cb, cl, _op) = run("plain"); check("a Wi-Fi session runs: a reconnect gets the full start again, the offer stays", seen and g.startswith(b"\0\x10\0\1") and "full start again" in o and not cl and end == st)
 os.remove(fl)
+RF = os.path.join(d, "wifi-ready"); os.environ["AABT_READY_FLAG"] = RF
+DY = os.path.join(d, "diary"); os.environ["AABT_DIARY"] = DY
 e, o, c, g, du, end, st, (seen, cb, cl, op) = run("drop", secs="9")
-check("the session ended: our Bluetooth link is dropped, the phone may knock again", any("BSS_BTHS_Disconnect handle=1" in x for x in c) and "dropping our Bluetooth link" in o and not cl)
+check("the session ended, Android Auto not listening yet: the link stays (the phone would call nobody)", not any("BSS_BTHS_Disconnect" in x for x in c) and "dropping" not in o)
+open(RF, "w").write("1\n")
+e, o, c, g, du, end, st, (seen, cb, cl, op) = run("drop", secs="9")
+check("the session ended, Android Auto listens again: our Bluetooth link is dropped, the phone may knock again", any("BSS_BTHS_Disconnect handle=1" in x for x in c) and "listens again: dropping our Bluetooth link" in o and not cl)
 check("  at the end everything is back", end == st)
+e, o, c, g, du, end, st, (seen, cb, cl, op) = run("nocall", secs="30")
+check("joined but no call while Android Auto listens: the link is dropped once after 20 s", sum("BSS_BTHS_Disconnect" in x for x in c) == 1 and "did not call Android Auto" in o and end == st)
+y = open(DY).read() if os.path.exists(DY) else ""
+check("diary: start, joined, dropping, back as before; never an address or the Wi-Fi details", "MMI clock" in y and "JOINED" in y and "dropping" in y and "back as before" in y
+      and ADDR not in y and "secret12" not in y and "TestNet" not in y and "00:11:22" not in y and all(l[2] == ":" and " aa-bt " in l for l in y.splitlines()))
+os.remove(RF)
+e, o, c, g, du, end, st, (seen, cb, cl, op) = run("nocall", secs="30")
+check("joined but no call, nobody listens: the link stays", not any("BSS_BTHS_Disconnect" in x for x in c) and "did not call" not in o and end == st)
+os.environ["AABT_CLOSE_LINK"] = "1"
+e, o, c, g, du, end, st, (seen, cb, cl, op) = run("long", secs="16")
+del os.environ["AABT_CLOSE_LINK"]
+e2, o2, c2, g2, du2, end2, st2, s2 = run("long", secs="16")
+check("normally the link stays open during a long session (closing it made the phone knock every 6 s)", not any("BSS_BTHS_Disconnect" in x for x in c2) and "closing our Bluetooth link" not in o2 and end2 == st2, o2[-400:])
+check("a long Wi-Fi session: after 5 s our Bluetooth link is closed, as a dongle does", sum("BSS_BTHS_Disconnect" in x for x in c) == 1 and "closing our Bluetooth link" in o and end == st, o[-600:])
+check("  a knock in the session is not answered: no new start that would restart it", "knock during the session" in o and sum("BSS_BTHS_Connect" in x for x in c) == 1, o[-400:])
+ok = o.index("opening the other name (BTHS) now") < o.index("the phone asks for service") if "the phone asks for service" in o and "opening the other name (BTHS) now" in o else False
+check("the other name is opened at the announcement, before the first knock", ok, o[:600])
+e, o, c, g, du, end, st, (seen, cb, cl, op) = run("refuseonce", secs="9")
+check("the first accept fails and the phone does not knock again: we try once more by ourselves, the phone joins", len(seen) == 2 and "second try without a new knock" in o and "JOINED" in o and end == st, o[-500:])
+check("  only one extra try", sum("BSS_BTHS_Connect" in x for x in c) == 2, [x[:50] for x in c if "Connect" in x])
 e, o, c, g, du, end, st, s = run("full"); check("no free place: says so, bytes back", "does not open" in o and end == st)
 e, o, c, g, du, end, st, s = run("plain", creds="\n\n\n"); check("no Wi-Fi details: nothing changed", e == 1 and end == st and not c)
 for w in (A + 5, R + 20, 0x11b670, PREC, PREJ, PREJ2, ROOM + 50, ROOM + 150):

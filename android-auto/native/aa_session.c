@@ -265,7 +265,7 @@ static int handle(const aa_msg_t *m)
 /* A lost Wi-Fi phone does not close anything, and a still screen sends nothing either: ask every 1.5 s.
    Only a phone that has answered once is judged by its answers. 1 = gone */
 #define PING_EVERY 1.5
-#define PING_GONE 6.0
+#define PING_GONE 10.0      /* 6 s ended sessions while the MMI was busy for a few seconds (car, 2026-12-25) */
 int aa_ping;
 static double ping_at; static int ping_seen;
 static int ping_check(double last)

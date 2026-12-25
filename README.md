@@ -41,7 +41,8 @@ In the main test car. "Short" = seen working, but not yet proven over many drive
 
 ## Good to know
 - **Wireless is off until you switch it on:** App connect > Setup > "Wireless Android Auto", then restart the MMI. **Do not save the car's Wi-Fi on your phone**: if the phone already knows it, Android Auto does not start wirelessly. Forget it in the phone's Wi-Fi settings; the car hands it over by itself
-- After switching the MMI on, Android Auto takes **about 80 seconds**: the car's own programs start first
+- After a **cold start**, wireless Android Auto connects about **3 min 50 s** after power-on, once the MMI has finished its own busy start-up;
+  after a wake from sleep within seconds. Why, and how to switch the waiting off: [docs/WIRELESS-START.md](docs/WIRELESS-START.md)
 - **Google Earth:** the second car, with Google Earth on, had noticeable lag spikes; Google Earth used about a tenth of the processor there. The main test car has it switched off
 - **Galaxy S25 Ultra:** its picture was glitchy with v0.3, because its full pictures (key frames) were too big. v0.4 makes room by itself when a picture does not fit; not yet tried with that phone. If your picture is glitchy, look for `is too big` in the log and please report your phone
 - **Not proven yet:** staying installed over many nights parked (one night: fine), and long drives with the v0.4 programs (short drives: fine)
@@ -51,6 +52,7 @@ In the main test car. "Short" = seen working, but not yet proven over many drive
 - **The steering wheel's voice button** still belongs to Audi: start the assistant with the microphone symbol or "Hey Google"
 - No Android Auto system sounds
 - **Dropouts over USB:** the connection sometimes breaks while driving. Sometimes Android Auto comes back by itself, sometimes the phone has to be plugged in again
+- **Waze voice:** sometimes it sounds low quality or comes late. Not looked into yet
 - **Apple CarPlay does not work yet.** It is planned for the future; no work on it has started
 - **Not tried yet:** inserting the install card from the SD card in a car (on the second car the same card was started over SSH), other software versions, other models
 

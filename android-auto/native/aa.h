@@ -30,6 +30,8 @@ extern int aa_ping;                     /* 1 = Wi-Fi: ask the phone for a sign o
 int aa_wifi_open(aa_transport_t *t, const char *where, int port, int wait);
 extern const char *aa_wifi_too;           /* "listen:5288": while waiting for a USB phone, a phone may also call over Wi-Fi */
 extern int aa_via_wifi;                   /* 1 = this session came over Wi-Fi */
+extern char aa_wifi_ready[600];           /* while we wait for the phone's call, this file holds our number (aa-bt reads it); "" = none */
+void aa_wifi_ready_mark(int on);
 int aa_wifi_try(aa_transport_t *t);       /* one quick look for a Wi-Fi call: 0 = connected */
 /* 'a' accessory, 'n' normal phone, 0 none (for the replug wait) */
 int aa_usb_state(void);

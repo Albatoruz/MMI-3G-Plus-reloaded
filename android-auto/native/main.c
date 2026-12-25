@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#include <sys/stat.h>
 #include <pthread.h>
 #include "aa.h"
 #include "proc.h"
@@ -61,6 +62,7 @@ static int row;                      /* its focused row */
 static double resume_until;          /* after a broken session: open again if the phone is back by then */
 static int covered;                  /* reversing camera on the screen */
 static int linked;                   /* a session with the phone runs */
+static int film_pending;             /* this session's film waits until the last session's chip player has ended */
 static int quit_seen;
 static int no_usb;                   /* tests: never touch a phone */
 static const char *settings, *pages_file;
@@ -95,6 +97,25 @@ uint64_t aa_mono_us(void)
 #endif
 double aa_uptime(void) { return aa_mono_us() / 1e6; }
 
+/* The diary: one line per important event, on the flash (aa-diary.log beside the settings), so that it survives a restart or a crash
+   (the logs in memory are gone then). At most 2 x 16 KB; a few lines a minute, nothing for the picture. */
+static char diary_path[600];
+static const char *const DIARY[] = { "===", "MMI clock", "Wi-Fi: the phone calls", "Wi-Fi: no answer", "connection closed", "60 s without",
+    "chip: no answer", "chip: not used", "chip: the stuck", "is too big", "raise", "aa-hu exit", "out of memory", "TLS", "USB: phone",
+    "loop:", "setting:", "reversing camera on", "reversing camera off", "screen: layer", "screen: we were stuck", "screen: first picture",
+    "chip: the last", "chip: the stuck", "chip: the video chip takes", "chip: failure", "film:", "exit chosen", "stuck", "ERROR", "failed", 0 };
+static void diary_note(const char *b)
+{
+    int i; FILE *f; time_t now; struct tm *c; struct stat st;
+    for (i = 0; DIARY[i] && !strstr(b, DIARY[i]); i++) ;
+    if (!DIARY[i] || !diary_path[0]) return;
+    if (!stat(diary_path, &st) && st.st_size > 16384) { char old[620]; snprintf(old, sizeof old, "%s.1", diary_path); remove(old); rename(diary_path, old); }
+    if ((f = fopen(diary_path, "a")) == 0) return;
+    now = time(0); c = gmtime(&now);
+    fprintf(f, "%02d:%02d:%02d aa-hu %8.1f %.200s\n", c ? c->tm_hour : 0, c ? c->tm_min : 0, c ? c->tm_sec : 0, aa_uptime(), b);
+    fclose(f);
+}
+
 void aa_log(const char *fmt, ...)
 {
     char b[1024]; va_list ap;
@@ -105,6 +126,7 @@ void aa_log(const char *fmt, ...)
     }
     fprintf(stderr, "%8.3f %s\n", aa_uptime(), b);
     if (logf) { fprintf(logf, "%8.3f %s\n", aa_uptime(), b); fflush(logf); }
+    diary_note(b);
 }
 
 /* ---- outputs ---- */
@@ -462,6 +484,7 @@ static int poll_cmd(char *out, size_t n)
 #ifdef AA_SCREEN
     if (chip || chip_stalled()) {
         int ev, m = LM_HMI;
+        if (film_pending && linked && !chip_ending()) { film_pending = 0; livefile_session(); chip_link(1); aa_log("chip: the last player has ended: the picture for this session"); }
         chip_ready(linked && livefile_ready());
         ev = chip_tick();
         if (ev & CHIP_SHOWN) { page = -1; fbs_left(); aa_log("chip: Android Auto is on the screen"); }
@@ -476,7 +499,7 @@ static int poll_cmd(char *out, size_t n)
             chip = 1; fbs_decoder(0); page = -1; if (linked) livefile_resync(); fbs_hide();
             if (linked && wanted) { snprintf(out, n, "refresh"); return 1; }
         }
-        if ((ev & CHIP_LOST) && chip && wanted) { open_view(0); if (linked) { snprintf(out, n, "pause"); return 1; } }
+        if ((ev & CHIP_LOST) && chip && wanted && !film_pending) { open_view(0); if (linked) { snprintf(out, n, "pause"); return 1; } }    /* film_pending: it was the last session's player */
     }
     if (live && !bigger && avilive_sample < 160 * 1024L && livefile_too_big() > 0) {     /* a phone like the S25 Ultra: room for it from now on, start again once */
         long need = livefile_too_big() * 5 / 4 / 1024;              /* a quarter more, in 16 KB steps, at most 160 (160 for everyone was too much while driving) */
@@ -643,7 +666,13 @@ int main(int argc, char **argv)
     o.crt = crt; o.key = key;
     {   char p[600]; snprintf(p, sizeof p, "%s/aa-hu.log", capdir); if (!screen) logf = fopen(p, "a");     /* with --screen: stderr only, the card is too slow */
         snprintf(p, sizeof p, "%s/video.h264", capdir); if (!live && (!screen || rec_s)) vfile = fopen(p, "wb"); }
-    aa_log("%s", "If you bought this software, you have been scammed. It is non-commercial and free for everyone.");      /* against resale: do not remove, see NOTICE.md and AGENTS.md */
+    if (settings) {                      /* the diary beside the settings file */
+        const char *e = strrchr(settings, '/'), *w = strrchr(settings, '\\');
+        if (w > e) e = w;
+        if (e) snprintf(diary_path, sizeof diary_path, "%.*s/aa-diary.log", (int)(e - settings), settings);
+    }
+    aa_log("%s", "If you bought this software, you have been scammed. It is non-commercial and free for everyone.");
+    {   time_t now = time(0); struct tm *c = gmtime(&now); if (c) aa_log("MMI clock %02d:%02d:%02d at the start of this log", c->tm_hour, c->tm_min, c->tm_sec); }      /* against resale: do not remove, see NOTICE.md and AGENTS.md */
     aa_log("aa-hu 0.1 (native), cert %s, capture %s, loop %d", certdir, capdir, loop);
     s.video = on_video; s.audio = on_audio; s.audio_state = on_audio_state;
     s.mic_open = mic_open; s.mic_chunk = mic_chunk; s.mic_close = mic_close;
@@ -651,6 +680,7 @@ int main(int argc, char **argv)
            system_cmd ? "yes" : "-", mic_cmd || mic_prog ? "yes" : "-");
     settings_load();
     wifi_flag(0);                        /* left over from a crash */
+    if (aa_wifi_too && !strncmp(aa_wifi_too, "listen:", 7)) { snprintf(aa_wifi_ready, sizeof aa_wifi_ready, "%s/wifi-ready", capdir); remove(aa_wifi_ready); }
 #ifdef AA_SCREEN
     if (frame_kb >= 48 && frame_kb <= 256 && frame_kb * 1024L > avilive_sample) avilive_sample = frame_kb * 1024L;
     if (live) aa_log("film: %ld KB a picture", avilive_sample / 1024);
@@ -676,6 +706,7 @@ int main(int argc, char **argv)
         else { r = aa_usb_open(&t, 60); if (r == -1 && aa_wifi_too && !quit_waiting()) r = aa_wifi_open(&t, aa_wifi_too, 5277, 2); }
         aa_ping = wifi || aa_via_wifi;      /* the Wi-Fi sign of life only where it came over Wi-Fi */
         if (!r && aa_via_wifi) wifi_flag(1);      /* aa-bt gives this phone no new start while it runs */
+        if (!r) aa_wifi_ready_mark(0);            /* one session at a time: no Wi-Fi call is taken now (USB too) */
         if (r) {
             if (quit_waiting() || (!loop && !(r == -3 && pages_file))) break;
             if (r == -3) n--;                /* same session number, App-Connect's page stays */
@@ -685,7 +716,10 @@ int main(int argc, char **argv)
         if (aa_link_init(&t)) { aa_log("out of memory"); break; }
 #ifdef AA_SCREEN
         if (screen) fbs_session();
-        if (chip || chip_stalled()) { livefile_session(); chip_link(1); }
+        /* a session right after the last one (the phone calls again within a second): the old player first ends, it reads the film until then;
+           starting the film for the new session at once made it hang (car, 2026-12-25) */
+        if (chip && chip_ending()) { film_pending = 1; aa_log("chip: the last session's player is still ending: the picture follows"); }
+        else if (chip || chip_stalled()) { livefile_session(); chip_link(1); }
         if (screen) fbs_grace(12);
 #endif
         {   int before = wanted;
@@ -695,6 +729,7 @@ int main(int argc, char **argv)
         }
         r = aa_session_run(&o, &s, poll_cmd);
 #ifdef AA_SCREEN
+        film_pending = 0;
         if (chip || chip_stalled()) chip_link(0);
 #endif
         snd_end();
@@ -708,8 +743,17 @@ int main(int argc, char **argv)
         t.close(t.ctx);
         wifi_flag(0);
         aa_log("=== session %d ended: %s ===", n, r == 1 ? "quit" : r == 0 ? "clean" : "phone gone / error");
-        if (r == 1 || !loop) break;
-        if (wifi || aa_via_wifi) { if (aa_nap(2)) break; continue; }
+#ifndef _WIN32
+        if (screen && r != 1) {          /* Audi's own log keeps only ~8 minutes: its end now, to explain the drop afterwards (memory only, last 3) */
+            char c[800];
+            snprintf(c, sizeof c, "(sleep 3; sloginfo | sed -n -e ':a' -e '$p' -e 'N' -e '401,$D' -e 'ba' > %s/slog-%d.txt) > /dev/null 2>&1 &", capdir, n % 3);
+            if (system(c)) aa_log("Audi's log not saved");
+        }
+#endif
+        /* after a Wi-Fi session we keep listening, encryption ready: a phone that got a new start over Bluetooth closes its session and calls
+           again within a second. Starting the program again took ~20 s and the phone called nobody (car, 2026-12-25). */
+        if (r == 1 || (!loop && !aa_via_wifi)) break;
+        if (wifi || aa_via_wifi) { if (aa_nap(0.3)) break; continue; }
         /* AA on the phone does not restart on a still-plugged accessory: wait for the replug
            (aa_usb_open also tries the CIC's AOA restart first) */
         aa_log("loop: unplug the phone, then plug it in again (or send 'quit')");
@@ -736,6 +780,7 @@ int main(int argc, char **argv)
     mic_close();
     for (i = 0; i < CH_MAX; ++i) if (aproc[i]) proc_stop(aproc[i], 0);
     if (vproc) proc_stop(vproc, 0);       /* EOF to the viewer: it writes its clips, window stays */
+    aa_wifi_ready_mark(0);
     aa_log("aa-hu exit after %d session(s)", n);
     if (logf) fclose(logf);
     return was_open || bigger ? 10 : 0;     /* 10: start again with --resume */

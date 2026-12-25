@@ -3,7 +3,8 @@
 #ifndef CHIPCTL_H
 #define CHIPCTL_H
 enum { CHIP_SHOWN = 1, CHIP_HIDDEN = 2, CHIP_LOST = 4, CHIP_DEAD = 8, CHIP_BACK = 16 };   /* BACK: after DEAD, it may be used again */
-int chip_stalled(void);        /* it stopped answering: our own decoder shows the picture, we wait for the player to end */
+int chip_stalled(void);
+int chip_ending(void);       /* the last session's player is still putting Audi's values back: do not start the film for the next one yet */        /* it stopped answering: our own decoder shows the picture, we wait for the player to end */
 void chip_setup(const char *program, const char *blank, const char *film);
 void chip_link(int on);         /* a session with the phone runs */
 void chip_want(int on);         /* App connect is open */

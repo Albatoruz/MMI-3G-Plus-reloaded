@@ -14,6 +14,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <time.h>
+#include <sys/stat.h>
 #ifdef __QNXNTO__
 #include <devctl.h>
 #include <sys/procfs.h>
@@ -47,7 +48,21 @@ static volatile int stop; static int as = -1, dev_r = -1, dev_w = -1, callno, ha
 static const char *svc = "SPPCRD"; static int cur; static char pend_addr[48];   /* which of the two names the phone came in on */
 static void on_sig(int s) { (void)s; stop = 1; }
 static void on_wake(int s) { (void)s; }      /* SIGALRM only wakes the read up (housekeeping, time limit); it must never stop us */
-static void say(const char *a, const char *b) { printf("%4d s  %s%s\n", (int)(time(0) - t0), a, b); }
+/* the diary on the flash (see aa-hu): only the important lines, so that they survive a restart */
+static void say(const char *a, const char *b)
+{
+    static const char *const keep[] = { "RESULT", "MMI clock", "has settled", "talk ended", "dropping", "did not call", "failed", "session has ended", "PROBLEM", "back as before", 0 };
+    const char *d = getenv("AABT_DIARY"); int i; FILE *f; struct stat st; time_t now = time(0); struct tm *c;
+    printf("%4d s  %s%s\n", (int)(now - t0), a, b);
+    if (!d) d = "/mnt/efs-persist/mmi3gplus/aa-diary.log";
+    for (i = 0; keep[i] && !strstr(a, keep[i]); i++) ;
+    if (!keep[i] || !*d) return;
+    if (!stat(d, &st) && st.st_size > 16384) { char old[300]; snprintf(old, sizeof old, "%.290s.1", d); remove(old); rename(d, old); }
+    if ((f = fopen(d, "a")) == 0) return;
+    c = gmtime(&now);
+    fprintf(f, "%02d:%02d:%02d aa-bt %6d %.120s%.60s\n", c ? c->tm_hour : 0, c ? c->tm_min : 0, c ? c->tm_sec : 0, (int)(now - t0), a, b);
+    fclose(f);
+}
 
 static int mem(int wr, unsigned at, void *b, int n)
 {
@@ -157,8 +172,8 @@ static void send_msg(int type, const unsigned char *b, int n)
 }
 static void want_read(void) { char s[80]; if (reading || !linked) return; reading = 1; sprintf(s, "BSS_%s_Read handle=%d codec=CODEC_HEX", svc, cur); call(s); }
 
-static int quiet;      /* this link came while a Wi-Fi session runs: no new start */
 static char wifi[3][72]; static unsigned char in[2048]; static int in_n;
+static time_t t_joined;      /* when the phone last said it joined the Wi-Fi (0 = a session came since) */
 static void from_phone(void)
 {
     while (in_n >= 4) {
@@ -167,10 +182,10 @@ static void from_phone(void)
         if (in_n < n + 4) return;
         k = sprintf(s, "%d:", t); for (i = 0; i < n && i < 12; i++) k += sprintf(s + k, " %02x", in[4 + i]);
         say("from phone: message ", s);
-        if (t == 2 && quiet) say("the phone asks for the Wi-Fi during a running session: not answered", "");
-        else if (t == 2) { k = put_txt(o, 1, wifi[0]); k += put_txt(o + k, 2, wifi[1]); k += put_txt(o + k, 3, wifi[2]); memcpy(o + k, "\x20\x08\x28\x00", 4); send_msg(3, o, k + 4); }
+        if (t == 2) { k = put_txt(o, 1, wifi[0]); k += put_txt(o + k, 2, wifi[1]); k += put_txt(o + k, 3, wifi[2]); memcpy(o + k, "\x20\x08\x28\x00", 4); send_msg(3, o, k + 4); }
         else if (t == 8) send_msg(9, in + 4, n > 500 ? 500 : n);
-        else if (t == 6) say(n == 0 || (n == 2 && in[4] == 8 && !in[5]) ? "RESULT: the phone JOINED the Wi-Fi" : "RESULT: the phone could NOT join the Wi-Fi", "");
+        else if (t == 6 && (n == 0 || (n == 2 && in[4] == 8 && !in[5]))) { say("RESULT: the phone JOINED the Wi-Fi", ""); t_joined = time(0); }
+        else if (t == 6) say("RESULT: the phone could NOT join the Wi-Fi", "");
         in_n -= n + 4; memmove(in, in + n + 4, in_n);
     }
 }
@@ -184,39 +199,75 @@ static int field(const char *m, const char *name, char *o, int max)
     o[k] = 0; return 1;
 }
 static int form;   /* tries so far; the phone knocks again every few seconds and each knock is answered the same way */
+static time_t retry_at;    /* a failed accept is tried once more by itself: after a drop the first accept failed, the next one on the same channel
+                              worked, and waiting for the phone's next knock cost a music pause (car, 2026-12-25) */
 static void accept_next(void)
 {   /* the one way that works (trial 2026-12-24): the knock comes as BTHS, accepted on BTHS's own handle, parameters separated by spaces */
     char s[160];
     if (bths <= 0) { if (bths == 0) { bths = -1; say("opening the other name (BTHS) to accept it", ""); call("BSS_BTHS_Open"); } return; }
-    svc = "BTHS"; cur = bths; form++;
+    svc = "BTHS"; cur = bths; form++; retry_at = 0;
     sprintf(s, "BSS_BTHS_Connect handle=%d address='%.40s'", cur, pend_addr);
     { char t[40]; sprintf(t, "accept, try %d", form); say(t, ""); }
     soft = 1; call(s); soft = 0;
 }
 /* The phone's Wi-Fi session ended while our Bluetooth link stays: it would never knock again (car, 2026-12-24). Drop the link: it knocks and starts anew. */
-static int saw_session; static volatile int paused; static void lost(void);
+static int saw_session, closed_in_session; static void lost(void);
 static const char *flag_path(void) { const char *f = getenv("AABT_SESSION_FLAG"); return f ? f : "/fs/tmpfs/aa/wifi-session"; }
+/* "wifi-ready" (written by aa-hu, its number inside) exists while aa-hu waits for the phone's call. After a session aa-hu starts again and needs
+   about 20 s before it listens: a phone told to call in that time called nobody and then kept its link quiet for good (car, 2026-12-25). */
+static const char *ready_path(void) { const char *f = getenv("AABT_READY_FLAG"); return f ? f : "/fs/tmpfs/aa/wifi-ready"; }
+static int aa_listens(void)
+{
+    FILE *g = fopen(ready_path(), "r"); int pid = 0;
+    if (!g) return 0;
+    if (fscanf(g, "%d", &pid) != 1) pid = 0;
+    fclose(g);
+#ifndef _WIN32
+    if (pid > 0 && kill(pid, 0) && errno == ESRCH) return 0;     /* left over from a crash */
+#endif
+    return 1;
+}
+static void drop_link(const char *why)
+{
+    char s[160]; say(why, "");
+    sprintf(s, "BSS_%s_Disconnect handle=%d address='%.40s'", svc, cur, pend_addr);
+    call_soft(s);          /* the main part sees Audi's DISCONNECTED and forgets the link */
+}
 static void housekeeping(void)
 {
-    FILE *g = fopen(flag_path(), "r"); int now = g != 0;
+    static time_t ended, listens_since; static int retries;
+    FILE *g = fopen(flag_path(), "r"); int now = g != 0, ready = aa_listens(); time_t t = time(0);
     if (g) fclose(g);
-    if (now) {          /* while a session runs, Android Auto is not offered: the phone kept remaking its link every 12 s and paused its music (car, 2026-12-24) */
-        saw_session = 1;
-        if (0 && !paused && handle > 0) {     /* withdrawing the offer did not stop the phone's attempts (car, 2026-12-24): off */
-            char s[80]; paused = 1;
-            say("a Wi-Fi session runs: Android Auto is no longer offered over Bluetooth until it ends", "");
-            if (bths > 0) { sprintf(s, "BSS_BTHS_Close handle=%d", bths); call_soft(s); }
-            sprintf(s, "BSS_SPPCRD_Close handle=%d", handle); call_soft(s);
+    if (!ready) listens_since = 0; else if (!listens_since) listens_since = t;
+    if (retry_at && t >= retry_at && !linked && pend_addr[0] && handle > 0) { retry_at = 0; say("accepting once more (RESULT: second try without a new knock)", ""); accept_next(); return; }
+    if (now) {
+        static time_t since;
+        if (!saw_session) since = t;
+        saw_session = 1; ended = 0; t_joined = 0; retries = 0;
+        /* closing the link once the session runs, as the open dongle does, was tried: this phone then knocked every 6 s and paused its music
+           each time (car, 2026-12-25). The link stays open; only with AABT_CLOSE_LINK set (tests) it is closed. */
+        if (getenv("AABT_CLOSE_LINK") && !closed_in_session && linked && cur > 0 && pend_addr[0] && t - since >= 5) {
+            closed_in_session = 1;
+            drop_link("the Wi-Fi session runs: closing our Bluetooth link for it, as a dongle does (RESULT: closed after the start)");
         }
         return;
     }
-    if (saw_session && paused) { saw_session = 0; paused = 0; say("the Wi-Fi session has ended: offering Android Auto again", ""); call_soft("BSS_SPPCRD_Open"); return; }
+    closed_in_session = 0;
     if (saw_session && linked && cur > 0 && pend_addr[0]) {
-        char s[160]; saw_session = 0;
-        say("the Wi-Fi session has ended: dropping our Bluetooth link, the phone will knock again", "");
-        sprintf(s, "BSS_%s_Disconnect handle=%d address='%.40s'", svc, cur, pend_addr);
-        call_soft(s);          /* the main part sees Audi's DISCONNECTED and forgets the link */
-    } else if (saw_session && !linked) saw_session = 0;
+        if (!ended) ended = t;
+        if (!ready && t - ended < 60) return;          /* first let Android Auto listen again, then the phone may knock */
+        saw_session = 0; ended = 0; t_joined = 0;
+        drop_link(ready ? "the Wi-Fi session has ended and Android Auto listens again: dropping our Bluetooth link, the phone will knock again"
+                        : "the Wi-Fi session has ended, no sign of Android Auto listening after 60 s: dropping our Bluetooth link anyway");
+        return;
+    }
+    if (saw_session && !linked) { saw_session = 0; ended = 0; }
+    /* the phone joined the Wi-Fi but its call did not come (nobody listened then): let it start again, a few times at most */
+    if (!saw_session && linked && t_joined && ready && cur > 0 && pend_addr[0] && retries < 5
+        && t - (t_joined > listens_since ? t_joined : listens_since) >= 20) {
+        retries++; t_joined = 0;
+        drop_link("the phone joined the Wi-Fi but did not call Android Auto: dropping our Bluetooth link so that it starts again");
+    }
 }
 /* No timer signal: a read waiting at Audi's Bluetooth device does not survive one (it ended aa-bt after 2 s, car 2026-12-24). A thread looks instead. */
 static void *hk_thread(void *a) { while (!stop) { sleep(2); if (!stop) housekeeping(); } return a; }
@@ -230,9 +281,24 @@ static void message(char *m)
             field(m, "service", e, sizeof e); say("the phone asks for service ", e);
             if (!field(m, "address", a, 40) || strlen(a) < 12) return;
             if (strcmp(e, "BTHS")) return;        /* the phone's Android Auto always knocks as BTHS (car, 2026-12-24) */
-            if (paused || handle <= 0) { say("not offered right now: not answered", ""); return; }
-            {   FILE *g = fopen(flag_path(), "r");      /* a session runs: the link only, no new start (that would end the session); refusing makes the phone try every 30 s and pauses its music (car, 2026-12-24) */
-                quiet = 0; if (g) { fclose(g); say("a Wi-Fi session runs: the full start again (the phone is already on the Wi-Fi; a quiet link made it try every 12 s)", ""); } }
+            if (handle <= 0) { say("not offered right now: not answered", ""); return; }
+            {   const char *h = getenv("AABT_HOLD_FLAG"); FILE *g = fopen(h ? h : "/fs/tmpfs/aa/mmi-starting", "r"); static int held;
+                if (g) {         /* the MMI's own start-up still runs: a connection now broke once or twice (car, 2026-12-25); the phone knocks again later */
+                    fclose(g); held++;
+                    say(held == 1 ? "the MMI is still starting: the phone's knock is not answered yet (RESULT: waiting for one clean connection)"
+                                  : "the MMI is still starting: knock not answered yet", "");
+                    return;
+                }
+                if (held) { say("the MMI has settled: this knock is answered", ""); held = 0; }
+            }
+            /* during a running session too: the full start again. Refused, a link without a start, or no offer: the phone tried again every 5-30 s,
+               and each try paused its music (car, 2026-12-24). With the full start it answers "joined" and leaves the link alone; the session goes on. */
+            {   FILE *g = fopen(flag_path(), "r");
+                if (g) {
+                    fclose(g);
+                    if (closed_in_session) { say("a Wi-Fi session runs and we closed our link: this knock is not answered, the session goes on (RESULT: knock during the session)", ""); return; }
+                    say("a Wi-Fi session runs: the full start again (the phone is already on the Wi-Fi)", "");
+                } }
             strcpy(pend_addr, a);
             accept_next();
         } else if (strstr(m, "BSS_SPPCRD_DISCONNECTED") || strstr(m, "BSS_BTHS_DISCONNECTED")) { field(m, "reason", e, sizeof e); say("Bluetooth talk ended: ", e); lost(); }
@@ -246,7 +312,11 @@ static void message(char *m)
     if (strstr(m, "BSS_SPPCRD_Open")) {
         field(m, "handle", h, sizeof h); handle = atoi(h);
         if (!ok || handle < 1) { say("RESULT: Audi's program does not open the service: ", e); stop = 1; }
-        else say("RESULT: ANNOUNCED. The car now offers Android Auto over Bluetooth", "");
+        else {
+            say("RESULT: ANNOUNCED. The car now offers Android Auto over Bluetooth", "");
+            /* open the other name now: opened only at the first knock, accepting failed almost every time, and the phone's next knock came 20 s later */
+            if (bths == 0) { bths = -1; say("opening the other name (BTHS) now, for the first knock", ""); call("BSS_BTHS_Open"); }
+        }
     } else if (strstr(m, "BSS_BTHS_Close")) { bths = 0; lost(); say("the other name (BTHS) closed", "");
     } else if (strstr(m, "BSS_SPPCRD_Close")) { handle = 0; say("Android Auto is not offered for now", "");
     } else if (strstr(m, "BSS_BTHS_Open")) {
@@ -255,11 +325,15 @@ static void message(char *m)
         bths = atoi(h); say("the other name (BTHS) is open", "");
         if (pend_addr[0]) accept_next();
     } else if (strstr(m, "BSS_SPPCRD_Connect") || strstr(m, "BSS_BTHS_Connect")) {
-        if (!ok) { say("accepting failed: ", e); return; }
+        if (!ok) {
+            say("accepting failed: ", e);
+            if (!retry_at && form == 1 && pend_addr[0]) { retry_at = time(0) + 2; say("trying once more in 2 s", ""); }
+            return;
+        }
+        retry_at = 0;
         say("RESULT: the phone is CONNECTED to Android Auto's Bluetooth service", ""); form = 0;
         lost(); linked = 1; want_read();
-        if (quiet) say("link kept without a new start", "");
-        else { unsigned char o[40]; int k = put_txt(o, 1, "192.168.1.1"); memcpy(o + k, "\x10\xa8\x29", 3); send_msg(1, o, k + 3); }
+        { unsigned char o[40]; int k = put_txt(o, 1, "192.168.1.1"); memcpy(o + k, "\x10\xa8\x29", 3); send_msg(1, o, k + 3); }
     } else if (strstr(m, "BSS_SPPCRD_Write") || strstr(m, "BSS_BTHS_Write")) { writing = 0; if (!ok) say("sending failed: ", e); pump(); }
     else if (strstr(m, "BSS_SPPCRD_Read") || strstr(m, "BSS_BTHS_Read")) {
         char *p; reading = 0; field(m, "data", a, sizeof a);
@@ -320,6 +394,7 @@ int main(int c, char **v)
     static char buf[16384]; int n = 0, r, i, k, bad, own, forever; char ch;
     if (c < 2) { fprintf(stderr, "usage: aa-bt PID [seconds|0=until stopped|undo] [own|device]   (own = Wi-Fi details from the MMI)\n"); return 2; }
     setvbuf(stdout, 0, _IONBF, 0); t0 = time(0);
+    {   struct tm *k = gmtime(&t0); char s[60]; if (k) { sprintf(s, "MMI clock %02d:%02d:%02d at 0 s of this log", k->tm_hour, k->tm_min, k->tm_sec); say(s, ""); } }
     if (find(v[1])) return 1;
     if (c > 2 && !strcmp(v[2], "undo")) return undo();
     own = c > 3 && !strcmp(v[3], "own");

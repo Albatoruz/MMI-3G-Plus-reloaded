@@ -4,6 +4,22 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## 2026-12-25, v0.4.1 Beta: a small wireless correction
+Tested in one car unless marked. Reasons: [docs/WIRELESS-START.md](docs/WIRELESS-START.md).
+
+**New**
+- Wireless Android Auto is offered only once the MMI has finished its own start-up (about 3 min 50 s after a cold start): one connection
+  instead of 1–2 drops and many music pauses. A file `aa-no-hold` switches the waiting off (car)
+- A diary on the flash (`aa-diary.log`) that survives restarts, and the MMI's own log saved at each broken session (car)
+
+**Fixed**
+- After a drop the phone is answered again within a second: the program keeps listening instead of starting again (car)
+- A session right after another one: the picture waits for the last video chip player, which hung before (car)
+- The phone is told to connect only while the program listens, and gets a fresh start if its call does not come (car)
+- 10 s instead of 6 s without an answer before a session ends (car)
+- After a drop, a failed Bluetooth "accept" is tried once more by the car itself after 2 s, instead of waiting for the phone (PC tests; installed in the car, a clean start seen, the second try itself not yet needed)
+- The Bluetooth link is opened as soon as Android Auto is offered, so the first accept works (car)
+
 ## 2026-12-24, v0.4 Beta
 **New**
 - **Wireless Android Auto** (works, tested in 1 car) through the car's own Bluetooth and Wi-Fi, no extra box: the MMI offers Android Auto over Bluetooth and hands the phone its Wi-Fi.

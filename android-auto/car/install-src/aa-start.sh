@@ -13,6 +13,7 @@ until ready; do
     n=$((n + 1)); [ $n -gt 150 ] && exit 0
     sleep 2
 done
+echo "$(date +%H:%M:%S) aa-start: the MMI started$([ -f $P/aa-disabled ] && echo ', Android Auto is switched off')" >> $P/aa-diary.log 2> /dev/null   # a crash restart shows as a start without a clean end before it
 [ -f $P/aa-disabled ] && exit 0
 mkdir -p $R && cd $R || exit 0
 [ -f stop ] && rm stop
@@ -41,6 +42,18 @@ if grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
             [ -n "$ok" ] && sleep ${AAFWWAIT:-30} || sleep ${AAFWSTEP:-5}
         done
     ) &
+    # Cold start: the MMI is busiest in its first ~3 minutes (Audi's main application starts ~2 min after power-on, 40 s at 100 %); a connection
+    # made then broke once or twice and paused the music (car, 2026-12-25). So aa-bt answers the phone only once the MMI has settled:
+    # Audi's log says MMI3GApplication is RUNNING (00:02:37 after power-on in every cold start; the process itself exists from the start) + 60 s.
+    # Checked every 10 s, at most 5 minutes. A file aa-no-hold beside aa-disabled: no waiting.
+    if [ ! -f $P/aa-no-hold ]; then
+        echo starting > $R/mmi-starting
+        (   k=0
+            until sloginfo 2> /dev/null | grep "'RUN' '/usr/apps/MMI3GApplication'" > /dev/null; do k=$((k + 1)); [ $k -gt 30 ] && break; sleep ${AAHOLDSTEP:-10}; done
+            sleep ${AAHOLD:-60}; rm -f $R/mmi-starting
+            echo "$(date +%H:%M:%S) aa-start: the MMI has settled, wireless Android Auto may connect now" >> $P/aa-diary.log 2> /dev/null
+        ) &
+    fi
     # the Bluetooth part: once Audi's Bluetooth program runs; again after an end, at most 10 times
     (
         b=0
@@ -51,7 +64,11 @@ if grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
                 sleep 2
                 pid=$(pidin -F "%a %n" 2> /dev/null | grep PSSBSSProcess | sed -n '1s/^ *\([0-9]*\).*/\1/p')
             done
-            [ $b = 0 ] && sleep ${AABTWAIT:-2}                       # early: a phone looks for Android Auto only when it connects to the car's Bluetooth
+            [ $b = 0 ] && sleep ${AABTWAIT:-2}
+            # announce only once the MMI has settled: held knocks came every 5-10 s and paused the music 11 times (car, 2026-12-25).
+            # Test: does the phone (it knows Android Auto in this car) find a late announcement by itself?
+            [ $b = 0 ] && [ -f $R/mmi-starting ] && { while [ -f $R/mmi-starting ] && [ ! -f $R/stop ]; do sleep 2; done
+                echo "$(date +%H:%M:%S) aa-start: announcing wireless Android Auto now" >> $P/aa-diary.log 2> /dev/null; }
             $D/aa-bt $pid 0 own >> $R/aa-bt.log 2>&1 < /dev/null
             b=$((b + 1)); sleep ${AABTWAIT:-30}
         done
@@ -85,6 +102,7 @@ while [ ! -f stop ] && [ ! -f $P/aa-disabled ]; do
     else
         [ -f aacover ] || $D/lmshow 16 > /dev/null 2>&1
     fi
+    [ -f aa.old2 ] && cp aa.old2 aa.old3; [ -f aa.old ] && cp aa.old aa.old2      # the last three runs, to read after a drive
     cp aa.log aa.old
     extra=
     [ $e = 10 ] && extra=--resume                       # broken session: open again if the phone comes back

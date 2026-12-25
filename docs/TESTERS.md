@@ -99,4 +99,6 @@ Files in `/mnt/efs-persist/mmi3gplus` on the MMI: `aa-own-decoder` (any content)
 or `44100 150` = 50 % louder; `aa-no-mic` = the assistant does not get the
 car's microphone; `aa-film20` = the older picture film, which starts again every 12 minutes; `aa-disabled` = Android Auto off; `aa-frame-kb` with a number
 (80 to 160) = room per picture in KB, set by hand. `aa.conf` holds the Setup page's choices (`autostart=`, `wireless=`) and the room for pictures that the program chose by itself (`frame_kb=`).
+`aa-no-hold` = wireless Android Auto is offered at once after a cold start instead of after the MMI's start-up ([why](WIRELESS-START.md)).
+`aa-diary.log` there is the diary: one line per important event, kept over restarts.
 `aa-last.log` there holds the end of the last broken session.

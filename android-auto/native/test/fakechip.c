@@ -1,5 +1,6 @@
 /* PC stand-in for aa-chip (viewtest.py). Behaviour from the file "mode": ok, unusable, crash (while shown), hang (while shown),
- * nohide (does not answer hide), dieprep (ends while preparing), hangonce (hangs while shown the first time only). */
+ * nohide (does not answer hide), dieprep (ends while preparing), hangonce (hangs while shown the first time only),
+ * slowend (needs 2.5 s to put Audi's values back at the end, like the car when busy). */
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
@@ -34,5 +35,5 @@ int main(int c, char **v)
         Sleep(10);
     }
     if (shown) note("layer 16");
-    Sleep(400); note("end"); out("@end"); return 0;
+    Sleep(strcmp(m, "slowend") ? 400 : 2500); note("end"); out("@end"); return 0;
 }

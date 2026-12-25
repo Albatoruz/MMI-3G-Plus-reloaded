@@ -44,7 +44,7 @@ for _f in enabled mmi3gplus.jar bundles.properties bin/aa-start.sh appconnect/ic
 rmdir "${MP_ROOT:?}/bin" "${MP_ROOT:?}/appconnect" "${MP_ROOT:?}" 2>/dev/null
 [ -d "$MP_ROOT" ] && LEFT=yes
 rm -f "${LSD_DIR:?}/lsd.sh.mmi3gplus-factory"
-for _f in marker boot.ok boot.ok.tmp fails short late disabled start.log j9-boot.log aa.conf aa-disabled aa-own-decoder aa-sound aa-no-mic aa-film20 aa-frame-kb aa-last.log; do rm -f "${STATE:?}/${_f:?}"; done
+for _f in marker boot.ok boot.ok.tmp fails short late disabled start.log j9-boot.log aa.conf aa-disabled aa-own-decoder aa-sound aa-no-mic aa-film20 aa-frame-kb aa-last.log aa-diary.log aa-diary.log.1; do rm -f "${STATE:?}/${_f:?}"; done
 rmdir "${STATE:?}" 2>/dev/null
 [ "$LEFT" = yes ] && result undone 0 "UNDONE: restart the MMI (a folder with other files was left)"
 result undone 0 "UNDONE: restart the MMI"

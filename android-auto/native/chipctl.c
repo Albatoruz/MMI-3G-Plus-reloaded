@@ -68,6 +68,7 @@ int chip_shown(void) { return shown; }
 int chip_quick(void) { return st == RUN && prepared && ready; }
 int chip_dead(void) { return st == DEAD; }
 int chip_stalled(void) { return st == STALLED; }
+int chip_ending(void) { return st == ENDING || st == CLEAN; }
 
 static void failed(const char *why)
 {

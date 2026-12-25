@@ -18,7 +18,7 @@ void lmfb_close(lmfb_t *f) { }
 int lm_show(const int *l, int n) { if (n == 2) note(l[0] == 16 ? "aa-hu 16 %d\n" : "aa-hu ? %d\n", l[1]); else note("aa-hu %d\n", l[0]); return 0; }
 static int phone(void) { return !access("phone", 0); }
 static void gone(void *c) { }
-int aa_usb_open(aa_transport_t *t, int wait_s) { double e = aa_uptime() + wait_s; while (aa_uptime() < e) { if (phone()) { t->close = gone; return 0; } if (aa_nap(.05)) return -3; } return -3; }
+int aa_usb_open(aa_transport_t *t, int wait_s) { double e = aa_uptime() + wait_s; while (aa_uptime() < e) { if (phone()) { t->close = gone; if (!access("wifi", 0)) aa_via_wifi = 1; return 0; } if (aa_nap(.05)) return -3; } return -3; }
 void aa_night(int on) { aa_log("fake: phone gets night %d", on); }
 int aa_usb_state(void) { return phone(); }
 int aa_link_init(aa_transport_t *t) { return 0; }
@@ -31,6 +31,7 @@ long livefile_too_big(void) { long n = 0; FILE *g = fopen("toobig", "r"); if (g)
 const char *aa_wifi_too; int aa_via_wifi, aa_ping;
 int aa_wifi_open(aa_transport_t *t, const char *w, int port, int wait) { (void)t; (void)w; (void)port; (void)wait; return -1; }
 int aa_wifi_try(aa_transport_t *t) { (void)t; return -1; }
+char aa_wifi_ready[600]; void aa_wifi_ready_mark(int on) { (void)on; }
 int aa_tls_prepare(const char *c, const char *k) { (void)c; (void)k; return 0; }
 long avilive_sample = 81920;
 int livefile_ready(void) { return params; }
