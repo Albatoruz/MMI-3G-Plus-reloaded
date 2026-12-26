@@ -97,4 +97,8 @@ L = layers(); ends = [i for i, l in enumerate(L) if l == "chip end"]; runs = [i 
 ck("  the new player started only after the old one ended", len(runs) >= 2 and ends and ends[0] < runs[1], L)
 n = log().count("asking the phone again"); ck("  its picture format had gone by meanwhile: the phone was asked again %d time(s), at most 3" % n, 1 <= n <= 3, log()[-400:])
 r.end(); os.remove("wifi")
+# 6 the picture lead from a file beside aa.conf (a test of a quicker picture, 2026-12-26)
+open("aa-lead", "w").write("3\n"); r = Run("ok", 0, 5399); time.sleep(1.5)
+ck("a file aa-lead (3) sets the picture lead", "picture lead 3 from aa-lead" in log(), log()[-300:]); r.end(); os.remove("aa-lead")
+r = Run("ok", 0, 5400); time.sleep(1.5); ck("  without it the start script's value stays", "picture lead" not in log(), log()[-300:]); r.end()
 print("RESULT", "%d FAILED" % bad if bad else "all ok"); sys.exit(bad)

@@ -15,7 +15,7 @@ enum { AV_MEDIA_TS = 0x0000, AV_MEDIA = 0x0001, AV_SETUP_REQ = 0x8000, AV_START 
        INPUT_EVENT = 0x8001, INPUT_BINDING_REQ = 0x8002, INPUT_BINDING_RESP = 0x8003 };
 enum { KEY_HOME = 3, KEY_BACK = 4, KEY_UP = 19, KEY_DOWN = 20, KEY_LEFT = 21, KEY_RIGHT = 22,
        KEY_CENTER = 23, KEY_SEARCH = 84, KEY_PLAYPAUSE = 85, KEY_NEXT = 87, KEY_PREV = 88,
-       KEY_ROTARY = 65536 };
+       KEY_ROTARY = 65536, KEY_MEDIA = 65537, KEY_NAVIGATION = 65538, KEY_TEL = 65540 };
 
 static const aa_opts_t *O;
 static const aa_sinks_t *S;
@@ -31,7 +31,7 @@ static int send_pb(int ch, int id, const pb_t *p) { return aa_send(ch, id, p->b,
 static void sd_response(void)
 {
     pb_t sd, ch, sub, cfg, item, ins, ui;
-    static const unsigned keys[] = {3, 4, 19, 20, 21, 22, 23, 65536, 84, 85, 87, 88, 126, 127};
+    static const unsigned keys[] = {3, 4, 19, 20, 21, 22, 23, 65536, 65537, 65538, 65540, 84, 85, 87, 88, 126, 127};   /* 65537 media, 65538 navigation, 65540 phone */
     unsigned i;
     pb_init(&sd);
     /* sensors: DRIVING_STATUS (13), NIGHT_MODE (10) */
@@ -129,6 +129,19 @@ static void send_key(int code)
     }
 }
 
+/* one half of a key: down (1) or up (0), for an arrow that is really held */
+static void send_key_long(int code, int down, int longpress)
+{
+    pb_t ev, outer, key;
+    pb_init(&ev); pb_init(&outer); pb_init(&key);
+    pb_u(&ev, 1, (uint32_t)(aa_mono_us() & 0xffffffffu));
+    pb_u(&key, 1, (unsigned)code); pb_u(&key, 2, (unsigned)down); pb_u(&key, 3, 0); pb_u(&key, 4, (unsigned)longpress);
+    pb_msg(&outer, 1, &key); pb_msg(&ev, 4, &outer);
+    send_pb(CH_INPUT, INPUT_EVENT, &ev);
+}
+
+static void send_key_state(int code, int down) { send_key_long(code, down, 0); }
+
 static void send_rotary(int delta)
 {
     pb_t ev, outer, rel;
@@ -139,13 +152,155 @@ static void send_rotary(int delta)
     send_pb(CH_INPUT, INPUT_EVENT, &ev);
 }
 
+/* How long a button takes to show on the screen: from the key to the first picture clearly bigger than the pictures just before it.
+ * (The phone keeps sending pictures of a few hundred bytes while nothing changes, car 2026-12-26: a fixed size limit missed almost all.)
+ * Pictures during the 0.3 s before the key give the base; "changed" = more than twice the biggest of them plus 300 bytes. */
+static double key_at, win_at;
+static size_t win_max, key_base;
+static char key_what[16];
+static void key_sent(const char *what)
+{
+    if (key_at) return;                              /* one measurement at a time */
+    key_at = aa_uptime(); key_base = win_max; snprintf(key_what, sizeof key_what, "%s", what);
+}
+static void key_picture(size_t n)
+{
+    double t = aa_uptime();
+    if (key_at) {
+        if (n > 2 * key_base + 300) { aa_log("button %s: the picture changed after %.0f ms (%u bytes, before it up to %u)", key_what, (t - key_at) * 1000, (unsigned)n, (unsigned)key_base); key_at = 0; }
+        else if (t - key_at > 2) { aa_log("button %s: no clearly bigger picture within 2 s (before it up to %u bytes)", key_what, (unsigned)key_base); key_at = 0; }
+    }
+    if (t - win_at > 0.3) { win_at = t; win_max = n; } else if (n > win_max) win_max = n;
+}
+
+/* The touchpad (A8), learned in the car 2026-12-26: the press has a position (about 0..255 each way), the release has none (32767),
+ * pressing near an edge makes the pad send its own direction key (it reaches us as the joystick), and while the finger slides the
+ * pad may report moves ("padmove X Y"). So: sliding up or down turns Android Auto's knob (like a BMW touch controller), a double
+ * tap selects, a single tap does nothing (a resting finger gave many), and a touch that the pad already turned into a direction
+ * does nothing more. Every touch and the moves are logged to tune it. */
+#define PAD_STEP 28                         /* pad units per knob step (the pad is about 256 high) */
+static int pad_lasty = -1, pad_acc, pad_moves;
+static void touchpad_move(const char *c)
+{
+    int x, y;
+    if (sscanf(c, "padmove %d %d", &x, &y) != 2 || x >= 30000 || y >= 30000) return;
+    if (pad_lasty >= 0) {
+        pad_acc += y - pad_lasty;
+        while (pad_acc >= PAD_STEP) { pad_acc -= PAD_STEP; send_rotary(1); key_sent("pad down"); }
+        while (pad_acc <= -PAD_STEP) { pad_acc += PAD_STEP; send_rotary(-1); key_sent("pad up"); }
+    }
+    pad_lasty = y; pad_moves++;
+}
+/* A lit arrow pressed: the pad's own direction signal moves (held: repeats, see hold()); this tap then does nothing more.
+ * Otherwise a tap = an arrow key by where it was: the left, right, top or bottom part of the pad, the middle = select (user 2026-12-26: "like
+ * arrow keys"). The pad's own direction signal is not used then (App connect holds it back while a finger is on the pad). The pad's size
+ * is learned from the presses (about 40..230 each way in the car); a fifth around the middle counts as the middle. */
+static int pad_lo[2] = {40, 37}, pad_hi[2] = {231, 209};
+static double mid_tap_at;
+static void touchpad(const char *c)
+{
+    int x1, y1, x2, y2, ms, joy = 0, n, cx, cy, hx, hy, dx, dy;
+    const char *what = "nothing";
+    n = sscanf(c, "pad %d %d %d %d %d %d", &x1, &y1, &x2, &y2, &ms, &joy);
+    if (n < 5) { aa_log("touchpad: bad line '%s'", c); return; }
+    if (x1 >= 0 && x1 < 30000 && y1 >= 0 && y1 < 30000) {
+        if (x1 < pad_lo[0]) pad_lo[0] = x1;
+        if (x1 > pad_hi[0]) pad_hi[0] = x1;
+        if (y1 < pad_lo[1]) pad_lo[1] = y1;
+        if (y1 > pad_hi[1]) pad_hi[1] = y1;
+    }
+    cx = (pad_lo[0] + pad_hi[0]) / 2; cy = (pad_lo[1] + pad_hi[1]) / 2;
+    hx = (pad_hi[0] - pad_lo[0]) / 2; hy = (pad_hi[1] - pad_lo[1]) / 2;
+    dx = x1 - cx; dy = y1 - cy;
+    if (joy) what = "nothing more (a lit arrow: it moved while held)";
+    else if (pad_moves > 1) what = "nothing (it was a slide: the knob turned)";
+    else if (ms > 900 || x1 >= 30000) what = "nothing (a long touch)";
+    else if ((dx < 0 ? -dx : dx) * 5 < hx * 2 && (dy < 0 ? -dy : dy) * 5 < hy * 2) {
+        /* the middle: select only on a double tap. The pad gives no movement in this mode, so a swipe arrives as a tap where it
+           began, and a single tap in the middle turned swipes into "select" (car 2026-12-26) */
+        double t = aa_uptime();
+        if (mid_tap_at && t - mid_tap_at < 0.6) { what = "ok (double tap in the middle)"; send_key(KEY_CENTER); key_sent("pad ok"); mid_tap_at = 0; }
+        else { what = "nothing yet (one tap in the middle; a second one selects)"; mid_tap_at = t; }
+    }
+    else if ((dx < 0 ? -dx : dx) * hy >= (dy < 0 ? -dy : dy) * hx) { what = dx > 0 ? "dright" : "dleft"; send_key(dx > 0 ? KEY_RIGHT : KEY_LEFT); key_sent(what); }
+    else { what = dy > 0 ? "down" : "up"; send_key(dy > 0 ? KEY_DOWN : KEY_UP); key_sent(what); }
+    aa_log("touchpad: tap at (%d,%d), pad %d..%d x %d..%d, %d ms, %d moves%s -> %s", x1, y1, pad_lo[0], pad_hi[0], pad_lo[1], pad_hi[1], ms, pad_moves,
+           joy ? ", the pad sent its own direction too" : "", what);
+    pad_lasty = -1; pad_acc = 0; pad_moves = 0;
+}
+
+/* An arrow held (the touchpad's lit arrows, the knob pushed sideways): one step at once, then again after 0.3 s and every 0.1 s
+ * until "hold end" (user 2026-12-26: "smooth and natural"). Stops by itself after 8 s if the end got lost. */
+/* Repeated taps by default: one step at once, again after 0.25 s, then every 0.08 s. Held down on the phone (aa_arrow_repeat 0) was
+ * tried: Waze's free view did not pan at all while a key was held (car 2026-12-26). */
+int aa_arrow_repeat = 1;
+static int hold_key, hold_down;
+static double hold_next, hold_stop;
+int aa_ud_style = 0, aa_arrow_ms = 80;
+static int hold_downs;
+static void hold_release(void) { if (hold_down) { send_key_state(hold_key, 0); hold_down = 0; } hold_key = 0; hold_downs = 0; }
+/* Held up/down (car 2026-12-26: in Waze's free view they stopped after a second as taps, left/right did not): file aa-arrow-ud =
+ * "taps" (default, as left/right), "downs" (one key down, then repeated downs marked as a long press, the key up at the end: as a
+ * real keyboard repeats) or "held" (one down, one up at the end). aa-arrow-ms = the repeat interval (default 80). */
+static void hold(const char *c)
+{
+    static const struct { const char *name; int key; } k[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"dleft", KEY_LEFT}, {"dright", KEY_RIGHT}};
+    unsigned i; double t = aa_uptime();
+    hold_release();
+    for (i = 0; i < sizeof k / sizeof k[0]; i++)
+        if (!strcmp(c + 5, k[i].name)) {
+            hold_key = k[i].key; hold_stop = t + 30; key_sent(k[i].name); hold_downs = 0;
+            if (aa_arrow_repeat && i < 2 && aa_ud_style == 2) { send_key_state(hold_key, 1); hold_down = 1; hold_downs = 1; hold_next = t + 0.25; aa_log("input %s (held: repeated downs)", k[i].name); }
+            else if (aa_arrow_repeat && i < 2 && aa_ud_style == 1) { send_key_state(hold_key, 1); hold_down = 1; aa_log("input %s (held down)", k[i].name); }
+            else if (aa_arrow_repeat) { send_key(hold_key); hold_next = t + 0.25; aa_log("input %s (held: repeats)", k[i].name); }
+            else { send_key_state(hold_key, 1); hold_down = 1; aa_log("input %s (held down)", k[i].name); }
+        }
+}
+static void hold_tick(void)
+{
+    double t;
+    if (!hold_key) return;
+    t = aa_uptime();
+    if (t >= hold_stop) { hold_release(); aa_log("held arrow: no end after 30 s, let go"); return; }
+    if (hold_downs && t >= hold_next) { send_key_long(hold_key, 1, 1); hold_next = t + aa_arrow_ms / 1000.0; return; }
+    if (aa_arrow_repeat && !hold_down && t >= hold_next) { send_key(hold_key); hold_next = t + aa_arrow_ms / 1000.0; }
+}
+
+/* The touchpad in mode 16 (XY encoder): a swipe comes as turns of two knobs, x and y, with clicks (car 2026-12-26: key 64 = x,
+ * direction 0 = to the right; key 65 = y, direction 0 = down). Both are arrow steps (up/down as the knob did not pan Waze's free
+ * view), one step for two clicks, at most 6, and sent one every 60 ms instead of all at once (smoother, car 2026-12-26: "yanky"). */
+int aa_swipe_clicks = 3;                    /* one step for three clicks, at most 4 a swipe (2 was too sensitive, car 2026-12-26) */
+static int pace_key, pace_left;
+static double pace_next;
+static void pace_tick(void)
+{
+    double t;
+    if (!pace_left) return;
+    t = aa_uptime();
+    if (t < pace_next) return;
+    send_key(pace_key); pace_left--; pace_next = t + 0.06;
+}
+static void swipe(const char *c)
+{
+    char axis = 0; int dir = 0, clicks = 0, steps, key;
+    if (sscanf(c, "swipe %c %d %d", &axis, &dir, &clicks) != 3 || clicks < 1) { aa_log("swipe: bad line '%s'", c); return; }
+    steps = (clicks + aa_swipe_clicks - 1) / aa_swipe_clicks; if (steps > 4) steps = 4;
+    key = axis == 'y' ? (dir == 0 ? KEY_DOWN : KEY_UP) : (dir == 0 ? KEY_RIGHT : KEY_LEFT);
+    if (pace_left && pace_key == key) pace_left += steps; else pace_left = steps;       /* the same way again: more steps; another way: anew */
+    if (pace_left > 6) pace_left = 6;
+    pace_key = key;
+    if (!pace_next || aa_uptime() >= pace_next) pace_tick();                              /* the first step at once */
+    key_sent(axis == 'y' ? (dir == 0 ? "swipe down" : "swipe up") : (dir == 0 ? "swipe right" : "swipe left"));
+    aa_log("swipe %c %s, %d clicks -> %d steps", axis, axis == 'y' ? (dir == 0 ? "down" : "up") : (dir == 0 ? "right" : "left"), clicks, steps);
+}
+
 /* returns 1 when the user asked to quit */
 static int command(const char *c)
 {
     static const struct { const char *name; int key; } k[] = {
         {"up", KEY_UP}, {"down", KEY_DOWN}, {"ok", KEY_CENTER}, {"back", KEY_BACK}, {"home", KEY_HOME},
         {"play", KEY_PLAYPAUSE}, {"next", KEY_NEXT}, {"prev", KEY_PREV}, {"search", KEY_SEARCH},
-        {"dleft", KEY_LEFT}, {"dright", KEY_RIGHT}};
+        {"dleft", KEY_LEFT}, {"dright", KEY_RIGHT}, {"media", KEY_MEDIA}, {"navigation", KEY_NAVIGATION}, {"tel", KEY_TEL}};
     unsigned i;
     if (!*c) return 0;
     if (!strcmp(c, "quit")) {
@@ -156,9 +311,13 @@ static int command(const char *c)
     }
     if (!strcmp(c, "refresh")) { if (aa_hidden) return 0; focus(2); focus(1); aa_log("video refresh: focus native -> projected"); return 0; }
     if (!strcmp(c, "pause")) { focus(2); aa_log("pictures paused"); return 0; }
-    if (!strcmp(c, "left") || !strcmp(c, "right")) { send_rotary(!strcmp(c, "left") ? -1 : 1); aa_log("input %s", c); return 0; }
+    if (!strcmp(c, "left") || !strcmp(c, "right")) { send_rotary(!strcmp(c, "left") ? -1 : 1); aa_log("input %s", c); key_sent(c); return 0; }
+    if (!strncmp(c, "padmove ", 8)) { touchpad_move(c); return 0; }
+    if (!strncmp(c, "hold ", 5)) { hold(c); return 0; }
+    if (!strncmp(c, "swipe ", 6)) { swipe(c); return 0; }
+    if (!strncmp(c, "pad ", 4)) { touchpad(c); return 0; }
     for (i = 0; i < sizeof k / sizeof k[0]; ++i)
-        if (!strcmp(c, k[i].name)) { send_key(k[i].key); aa_log("input %s", c); return 0; }
+        if (!strcmp(c, k[i].name)) { send_key(k[i].key); aa_log("input %s", c); key_sent(c); return 0; }
     aa_log("unknown command '%s'", c);
     return 0;
 }
@@ -197,6 +356,7 @@ static void av(const aa_msg_t *m)
             if (vmsgs <= 3) aa_log("video msg %lu id=%d len=%u", vmsgs, m->id, (unsigned)n);
             if (vmsgs % 150 == 0) aa_log("video %lu msgs, %.1f MB, %.0f kbit/s avg", vmsgs, vbytes / 1e6,
                                           vbytes * 8 / 1000.0 / (aa_uptime() - t0 > 1 ? aa_uptime() - t0 : 1));
+            key_picture(n);
             if (S->video) S->video(d, n);
         } else if (S->audio) S->audio(m->ch, d, n);
         pb_u(&r, 1, sess_id[m->ch]); pb_u(&r, 2, 1);
@@ -396,7 +556,7 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char
     aa_msg_t m;
     int r, quit = 0;
     double last;
-    O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0; drive_running = 0; nav_last[0] = 0;
+    O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0; drive_running = 0; nav_last[0] = 0; key_at = win_at = 0; win_max = 0; hold_key = hold_down = 0; pace_left = 0; pace_next = 0;
     memset(sess_id, 0, sizeof sess_id);
     /* 1. version */
     if (aa_send(CH_CONTROL, M_VER_REQ, vb, 4, 0)) { aa_log("send version failed"); return -1; }
@@ -415,6 +575,7 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char
     while (!ended) {
         char c[64];
         while (poll_cmd && poll_cmd(c, sizeof c)) if (command(c)) quit = 1;
+        hold_tick(); pace_tick();
         pump_mic();
         r = aa_recv(&m, 20);
         if (r == 1) last = aa_uptime();

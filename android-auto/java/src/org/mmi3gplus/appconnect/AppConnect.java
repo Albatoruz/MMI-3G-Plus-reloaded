@@ -2,7 +2,12 @@ package org.mmi3gplus.appconnect;
 
 import de.audi.tghu.fwhmi.EventQueue;
 import de.audi.tghu.fwhmi.IRootWindowImpl;
+import de.audi.atip.base.Framework;
+import de.audi.atip.hmi.KbdService;
+import de.audi.atip.hmi.event.JoystickEvent;
 import de.audi.atip.hmi.event.KeyEvent;
+import de.audi.atip.hmi.event.MoveEvent;
+import de.audi.atip.hmi.event.TouchEvent;
 import de.audi.atip.hmi.event.WheelButtonEvent;
 import de.audi.atip.hmi.model.IntegerListCell;
 import de.audi.atip.hmi.model.ListCell;
@@ -26,10 +31,13 @@ public final class AppConnect implements Runnable {
     static final int SOURCE_LIST = 21413;          // Media > Source: Audi's "Jukebox" list, our row is its second
     /** KbdHandlerDSI key numbers. */
     static final int KNOB = 17, NW = 9, SW = 10, NE = 11, SE = 12, BACK = 15;
+    static final int VOLUME = 16, ROLLER_PRESS = 19, ROLLER = 20;
+    static final int PAD_X = 64, PAD_Y = 65;      // the touchpad as an XY encoder (mode 16): direction 0 = right / down     // the volume knob, the steering wheel's left roller
     /** The steering wheel voice button, and Audi's own key for holding it (KbdHandlerDSI: raw 19/50 -> 18, held -> 23). */
     static final int PTT = 18, PTT_HELD = 23;
-    static final int KEY_PRESSED = 10401;          // Audi's event ids (KbdHandlerDSI)
-    static final int PAD_1 = 43, PAD_6 = 48;       // the touchpad's six fields
+    static final int KEY_PRESSED = 10401, KEY_RELEASED = 10402;   // Audi's event ids (KbdHandlerDSI)
+    static final int PAD_1 = 43, PAD_6 = 48;
+    static final int JOY_N = 2, JOY_E = 4, JOY_S = 6, JOY_W = 8;   // JoystickEvent directions (diagonals 1, 3, 5, 7 are not used)       // the touchpad's six fields
     static final int CAMERA = 3, CAMERA2 = 27;     // display contexts of the reversing camera
 
     static final int MAX_KEYS = 12;                // waiting buttons: more are out of date
@@ -47,9 +55,30 @@ public final class AppConnect implements Runnable {
     private static int viewSeq;                    // status lines before this answer are out of date
     private static long asked;                     // when the oldest unanswered seq was sent, 0 = none
     private static final boolean[] down = new boolean[64];
+    private static String closeWhy = "?";
+    private static long backAt;                    // when BACK went down
+    static final int MED = 2, TEL = 4, NAV = 5;    // KeyEvent.KEY_MED, KEY_TEL, KEY_NAV
+    static final long APP_HOLD_MS = 800;           // MEDIA / NAV held this long: Audi's own screen
+    private static final long[] appAt = new long[8];
+    private static final boolean[] passOn = new boolean[8];
+    private static int appTerminal;
+
+    /** A held MEDIA or NAV goes to Audi after all: its press (and release) again, let through once. */
+    private static void passOn(int k) {
+        try {
+            passOn[k] = true;
+            long now = System.currentTimeMillis();
+            EventQueue.getEventSink().postEvent(new KeyEvent(IRootWindowImpl.getInstance(appTerminal), KEY_PRESSED, now, k, appTerminal));
+            EventQueue.getEventSink().postEvent(new KeyEvent(IRootWindowImpl.getInstance(appTerminal), KEY_RELEASED, now, k, appTerminal));
+        } catch (Throwable t) {
+            passOn[k] = false;                     // Audi's screen does not come this time
+        }
+    }
+    static final long BACK_HOLD_MS = 1000;         // for the log: what closed Android Auto
     private static boolean pttHeld;                // the voice button was held: it is Audi's voice control
     private static boolean pttReplay;              // the press we hand to Audi is on its way: let it through
     private static int pttTerminal;
+    private static long pttAt;
     private static volatile boolean open, connected, camera;
     private static int cameras;                    // bit per terminal that shows the camera
     private static boolean started;
@@ -170,7 +199,7 @@ public final class AppConnect implements Runnable {
         if (t == 0 || System.currentTimeMillis() - t < SILENT) {
             return false;
         }
-        close();
+        closeWhy = "no answer from aa-hu for 4 s"; close();
         return true;
     }
 
@@ -193,26 +222,59 @@ public final class AppConnect implements Runnable {
         if (connected) {
             open = true;
             view("show");
+            padOurs();
         }
     }
 
     public static void close() {
+        spy("close (" + closeWhy + ")");
+        closeWhy = "?";
         open = false;                              // at once: the keys are Audi's again even if aa-hu hangs
         view("hide");
         menuNow();
+        padBack();
     }
 
     // ---- hooks: keys. true = ours, Audi does not get the key
 
+    /** While Android Auto is open: every key, turn and pad event into aa-hu's log ("App connect: ..."), to learn what the pad sends. */
+    private static void spy(String what) {
+        if (open) {
+            synchronized (queue) {
+                if (queue.size() < MAX_KEYS / 2) { // a log line never takes the place of a button
+                    queue.addElement("note " + what);
+                    queue.notifyAll();
+                }
+            }
+        }
+    }
+
     public static boolean turned(WheelButtonEvent e) {
         try {
             start();
+            spy("turn key " + e.getKeyCode() + " dir " + e.getDirection() + " clicks " + e.getClickCount());
             if (!open || camera) {
                 return false;
             }
-            if (e.getKeyCode() != KNOB) {
-                yield();
-                return false;
+            int k = e.getKeyCode();
+            if (k == PAD_X || k == PAD_Y) {         // the touchpad in mode 16: a swipe, as turns of two knobs
+                if (padAt != 0) {
+                    padJoy = true;                 // this touch was a swipe: it is no tap
+                }
+                if (padAt != 0 && lastJoy != 0) {
+                    return true;                   // a lit arrow is held: the finger's small moves are no swipes (they fought the arrow, car 2026-12-26)
+                }
+                if (!silent()) {
+                    send("swipe " + (k == PAD_X ? "x " : "y ") + e.getDirection() + " " + e.getClickCount());
+                }
+                return true;
+            }
+            if (k != KNOB) {
+                if (k == VOLUME || k == ROLLER || k == ROLLER_PRESS) {
+                    yield();                       // the volume knob and the wheel's roller stay Audi's
+                    return false;
+                }
+                return true;                       // other turns (the touchpad as an encoder, mode 16) only go to our log for now
             }
             if (silent()) {
                 return false;
@@ -232,11 +294,24 @@ public final class AppConnect implements Runnable {
         try {
             start();
             int k = e.getKeyCode();
+            spy("press key " + k);
             if (k >= 0 && k < down.length) {
                 down[k] = false;
             }
             if (k == PTT || k == PTT_HELD) {
                 return voiceButton(k, e.getTerminalID());
+            }
+            if (k == MED || k == NAV || k == TEL) {
+                if (passOn[k]) {
+                    passOn[k] = false;             // our copy of a held MEDIA / NAV: Audi's own screen
+                    return false;
+                }
+                if (open && connected && !camera && !silent()) {   // only with Android Auto in front (user 2026-12-26): else Audi's as always
+                    appAt[k] = System.currentTimeMillis();     // short: the phone's app, held: Audi's screen (decided when it is let go)
+                    appTerminal = e.getTerminalID();
+                    down[k] = true;
+                    return true;
+                }
             }
             if (!open && connected && isModuleKey(k)) {
                 view("hide");                      // whatever we believe: Audi's screen is wanted, so ours goes
@@ -252,15 +327,17 @@ public final class AppConnect implements Runnable {
                 return true;
             }
             String s = null;
-            switch (k) {                           // the user's own choice (2026-12-23)
+            switch (k) {                           // the user's own choice (2026-12-23; BACK on the real BACK button: 2026-12-26)
                 case KNOB: s = "ok"; break;
-                case NW: s = "back"; break;
-                case NE: s = "up"; break;
-                case SW: s = "home"; break;
-                case SE: s = "down"; break;
-                case BACK: close(); down[k] = true; return true;
+                // as in the mmi3g-endgame project (user 2026-12-26: the same keys across Audi projects)
+                case NW: s = "home"; break;               // Android Auto's home key: its app menu (it has no key for the split screen)
+                case NE: s = "search"; break;             // the assistant
+                case SW: down[k] = true; return true;     // free: not to Audi's screen behind us
+                case SE: down[k] = true; return true;     // free (endgame: Audi's sound menu); the music keys wait for the audio rework
+                case BACK: s = "back"; backAt = System.currentTimeMillis(); break;   // held 1 s: Android Auto closes (on the release)
                 default:
                     if (isModuleKey(k)) {          // MEDIA, NAV, CAR...: Audi's screen is wanted
+                        closeWhy = "key " + k;
                         close();
                     } else {
                         yield();
@@ -281,20 +358,15 @@ public final class AppConnect implements Runnable {
      */
     private static boolean voiceButton(int k, int terminal) {
         if (k == PTT_HELD) {
-            if (down[PTT] && !pttHeld) {
-                pttHeld = true;                    // Audi did not get the press: it gets it now, and its release later
-                pttReplay = true;
-                try {
-                    EventQueue.getEventSink().postEvent(new KeyEvent(IRootWindowImpl.getInstance(pttTerminal), KEY_PRESSED,
-                        System.currentTimeMillis(), PTT, pttTerminal));
-                } catch (Throwable t) {
-                    pttReplay = false;             // its voice control stays off this time
-                }
+            if (down[PTT]) {
+                pttHeld = true;                    // held: Audi's voice control, as a short tap of its own when the button is let go
+                spy("voice button held: Audi's voice control on letting go");
+                return true;                       // Audi's long-press key would make it a long press (car 2026-12-25: no voice control)
             }
-            return false;                          // the held key itself goes to Audi as always
+            return false;
         }
         if (pttReplay) {
-            pttReplay = false;                     // our copy of the press: Audi's voice control starts
+            pttReplay = false;                     // our short tap for Audi: its voice control starts
             return false;
         }
         pttTerminal = terminal;
@@ -303,23 +375,67 @@ public final class AppConnect implements Runnable {
             return false;
         }
         pttHeld = false;
+        pttAt = System.currentTimeMillis();        // held is timed by us: Audi's long-press key does not reach us (car 2026-12-26)
         down[PTT] = true;
         return true;
+    }
+
+    private static boolean pttReplayUp;            // the release of our short tap for Audi: let it through
+    private static void pttTap() {
+        try {
+            long now = System.currentTimeMillis();
+            pttReplay = true; pttReplayUp = true;
+            EventQueue.getEventSink().postEvent(new KeyEvent(IRootWindowImpl.getInstance(pttTerminal), KEY_PRESSED, now, PTT, pttTerminal));
+            EventQueue.getEventSink().postEvent(new KeyEvent(IRootWindowImpl.getInstance(pttTerminal), KEY_RELEASED, now, PTT, pttTerminal));
+            spy("voice button: a short tap handed to Audi");
+        } catch (Throwable t) {
+            pttReplay = false; pttReplayUp = false;     // its voice control stays off this time
+        }
     }
 
     /** The release belongs to whoever got the press. */
     public static boolean released(KeyEvent e) {
         try {
             int k = e.getKeyCode();
+            if (k == PTT && pttReplayUp && !down[PTT]) {
+                pttReplayUp = false;               // the release of our tap: Audi's
+                return false;
+            }
             if (k == PTT && down[PTT]) {
                 down[PTT] = false;
-                boolean held = pttHeld;
+                long t = System.currentTimeMillis() - pttAt;
+                boolean held = pttHeld || (t >= APP_HOLD_MS && t < 60000);
                 pttHeld = false;
                 if (held) {
-                    return false;                  // Audi got the press, so it gets the release
+                    pttTap();                      // Audi gets a short tap: press and release, as without a phone
+                    return true;
                 }
                 if (connected) {
                     send("search");                // the phone's voice key: the assistant
+                }
+                return true;
+            }
+            if ((k == MED || k == NAV || k == TEL) && down[k]) {
+                down[k] = false;
+                long held = System.currentTimeMillis() - appAt[k];
+                if (held >= 0 && held < APP_HOLD_MS) {
+                    if (!open) {
+                        open();                    // from Audi's screens too: Android Auto comes to the front
+                    }
+                    send(k == MED ? "media" : k == NAV ? "navigation" : "tel");
+                } else {
+                    closeWhy = (k == MED ? "MEDIA" : k == NAV ? "NAV" : "TEL") + " held";
+                    close();
+                    passOn(k);                     // Audi's own screen, as its press would have opened it
+                }
+                return true;
+            }
+            if (k == BACK && down[BACK]) {
+                down[BACK] = false;
+                long held = System.currentTimeMillis() - backAt;
+                if (open && held >= BACK_HOLD_MS && held < 60000) {
+                    closeWhy = "BACK held";
+                    close();                       // the way out by BACK: held for a second
                 }
                 return true;
             }
@@ -338,6 +454,134 @@ public final class AppConnect implements Runnable {
     /** Knob pushed sideways: not for the screen behind us. */
     public static boolean moved() {
         return open && !camera;
+    }
+
+    private static int lastJoy;                    // the direction the knob was last pushed, 0 = back in the middle
+
+    /** The knob pushed sideways (the joystick of the A4/A5/A6 controls): Android Auto's direction keys, one per push. */
+    public static boolean joystick(JoystickEvent e) {
+        try {
+            start();
+            if (!open || camera) {
+                lastJoy = 0;
+                return false;
+            }
+            if (silent()) {
+                return false;
+            }
+            int d = e.getDirection();
+            spy("joystick dir " + d + " key " + e.getKeyCode() + (padAt != 0 ? " (finger on the pad)" : ""));
+            if (padAt != 0 && d != 0) {
+                padJoy = true;                     // the touchpad made this direction from an edge press: its touch does nothing more
+            }
+            String s = d == JOY_N ? "up" : d == JOY_S ? "down" : d == JOY_W ? "dleft" : d == JOY_E ? "dright" : null;
+            if (s != null && d != lastJoy) {
+                send("hold " + s);                 // one step now, aa-hu repeats it while held
+                lastJoy = d;
+            } else if (s == null && lastJoy != 0) {
+                send("hold end");                  // back in the middle (or a diagonal): no more steps
+                lastJoy = 0;
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    // ---- the touchpad's mode: in radio mode it shows and sends the six presets, not where the finger is
+
+    static final int PAD_MODE_MAP = 16;            // KbdService.RECOGNIZERMODE_TP_ENCODER_XY: swipes as turns of two knobs, the lit arrows as directions (car 2026-12-26; 6 = map panning gave no swipes)
+    private static int padSaved = -1, padMode;     // Audi's mode before ours (-1 = ours is not set), the one we set
+
+    /** Android Auto is in front: the touchpad tells where the finger is. Another mode for a test: its number in aa-pad-mode beside aa.conf. */
+    static void padOurs() {
+        try {
+            if (padMode == 0) {
+                padMode = PAD_MODE_MAP;
+                try {
+                    java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(Cluster.DIR + "aa-pad-mode"));
+                    padMode = Integer.parseInt(r.readLine().trim());
+                    r.close();
+                } catch (Throwable t) {
+                    // the default
+                }
+            }
+            KbdService k = Framework.getKeyboardService();
+            int now = k.getRecognizerMode();
+            if (now == padMode) {
+                return;
+            }
+            if (padSaved < 0) {
+                padSaved = now;
+            }
+            boolean ok = k.setRecognizerMode(padMode);
+            send("note touchpad mode " + now + " -> " + padMode + (ok ? "" : " refused"));   // aa-hu writes it into its log
+        } catch (Throwable t) {
+            send("note touchpad mode not set: " + t);   // the pad stays as Audi has it
+        }
+    }
+
+    /** Audi's screen again: its own touchpad mode back. */
+    static void padBack() {
+        try {
+            if (padSaved >= 0) {
+                int m = padSaved;
+                padSaved = -1;
+                Framework.getKeyboardService().setRecognizerMode(m);
+            }
+        } catch (Throwable t) {
+            // Audi's next screen sets its own
+        }
+    }
+
+    private static int padX, padY;
+    private static long padAt, padMoveAt;
+    private static boolean padJoy;
+
+    /** The finger slides on the touchpad: its position for aa-hu (about 12 a second at most). */
+    public static boolean padMoved(MoveEvent e) {
+        try {
+            if (!open || camera) {
+                return false;
+            }
+            long now = System.currentTimeMillis();
+            if (now - padMoveAt >= 1000 || now < padMoveAt) {
+                spy("pad move " + e.startX() + "," + e.startY() + " -> " + e.endX() + "," + e.endY());
+            }
+            if (now - padMoveAt >= 80 || now < padMoveAt) {
+                padMoveAt = now;
+                send("padmove " + e.endX() + " " + e.endY());
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** The touchpad pressed (what 1) and released (2): where the finger was, so aa-hu can tell a tap from a swipe. */
+    public static boolean padTouch(int what, TouchEvent e) {
+        boolean ours = pad(what);
+        spy("pad " + (what == 1 ? "press" : "release") + " " + e.getX() + "," + e.getY() + " code " + e.getCode());
+        try {
+            if (ours && what == 1) {
+                padX = e.getX();
+                padY = e.getY();
+                padAt = System.currentTimeMillis();
+                padJoy = false;
+                lastJoy = 0;                       // a new press of the same lit arrow counts again
+            } else if (ours && what == 2 && padAt != 0) {
+                if (lastJoy != 0) {
+                    send("hold end");              // the finger is off the pad: the arrow is no longer held
+                    lastJoy = 0;
+                }
+                long ms = System.currentTimeMillis() - padAt;
+                padAt = 0;
+                send("pad " + padX + " " + padY + " " + e.getX() + " " + e.getY() + " " + (ms > 99999 ? 99999 : ms) + (padJoy ? " 1" : " 0"));
+            }
+        } catch (Throwable t) {
+            // the touch is only not used
+        }
+        return ours;
     }
 
     /** Touchpad, what = 0 finger near, 1 pressed, 2 released, 3 finger gone, 4 letters. An end goes where its beginning went. */
@@ -394,6 +638,9 @@ public final class AppConnect implements Runnable {
                 return;
             }
             shown++;
+            if (open && !camera) {
+                padOurs();                         // Audi's screen behind us may have set its own touchpad mode
+            }
             boolean was = camera;
             if (camera(display, false)) {
                 return;                            // the other terminal still shows it
@@ -495,6 +742,7 @@ public final class AppConnect implements Runnable {
         menuNow();
         Sound.wanted(false);                       // the program is gone: the music gets its volume back
         Cluster.end();
+        padBack();
         try {
             if (s != null) {
                 s.close();
@@ -548,6 +796,9 @@ public final class AppConnect implements Runnable {
                 }
                 if (!open) {
                     menuNow();                     // left on the phone
+                    padBack();
+                } else {
+                    padOurs();                     // opened by aa-hu itself (a phone came, App connect starts by itself)
                 }
             } else if (line.startsWith("seq ")) {
                 synchronized (queue) {

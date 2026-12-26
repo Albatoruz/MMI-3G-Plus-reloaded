@@ -102,5 +102,11 @@ or `44100 150` = 50 % louder; `aa-no-mic` = the assistant does not get the
 car's microphone; `aa-film20` = the older picture film, which starts again every 12 minutes; `aa-disabled` = Android Auto off; `aa-frame-kb` with a number
 (80 to 160) = room per picture in KB, set by hand. `aa.conf` holds the Setup page's choices (`autostart=`, `wireless=`) and the room for pictures that the program chose by itself (`frame_kb=`).
 `aa-no-hold` = wireless Android Auto is offered at once after a cold start instead of after the MMI's start-up ([why](WIRELESS-START.md)).
+`aa-pad-mode` with a number = the touchpad's mode while Android Auto is open (default 16: swipes and lit arrows; 6 = map panning, 9 = radio presets).
+`aa-swipe-clicks` with a number (1 to 20, default 3) = the pad's swipe clicks for one step: higher = less sensitive.
+`aa-lead` with a number (1 to 12) = pictures the video chip keeps in hand (the start script gives 4): fewer = quicker buttons, but it may stutter.
+`aa-arrow-ud` with `taps` (default, as left and right), `downs` or `held` = how a held up / down arrow is sent (a test for Waze's free view).
+`aa-arrow-ms` with a number (30 to 500, default 80) = milliseconds between the steps of a held arrow.
+`aa-arrow-held` = a held arrow is held down on the phone instead of repeated (a test: Waze's free view did not move with it).
 `aa-diary.log` there is the diary: one line per important event, kept over restarts.
 `aa-last.log` there holds the end of the last broken session.

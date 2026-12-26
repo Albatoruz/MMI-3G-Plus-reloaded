@@ -4,6 +4,26 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## 2026-12-26, v0.5.5 Beta: buttons and the touchpad
+**New**
+- Buttons as in the mmi3g-endgame project: BACK = back (held 1 s closes Android Auto), upper left = app menu, upper right = assistant,
+  NAV / MEDIA / TEL short = the phone's navigation / media / phone app, held 0.8 s = Audi's; with Android Auto in the background they are Audi's (car, short)
+- The steering wheel voice button held about a second starts Audi's own voice control; a short press stays the phone's assistant (car)
+- The touchpad (A8): swipes are arrow steps (one for 3 clicks, paced), the lit arrows step and repeat while held, a double tap in the middle selects;
+  App connect switches the pad out of its radio-preset mode while Android Auto is open and puts Audi's mode back after it (car)
+- The knob's joystick (A4/A5/A6): arrows, repeating while held (PC; to try in such a car)
+- Settings files: `aa-pad-mode`, `aa-swipe-clicks`, `aa-lead`, `aa-arrow-ud`, `aa-arrow-ms`, `aa-arrow-held` (see TESTERS.md) (car)
+- Buttons feel quicker with a smaller picture lead: the file `aa-lead` (the main test car runs with 2) (car)
+- The log: every key and why Android Auto closed; how long a button takes to show (car)
+
+**Fixed**
+- Touches no longer give a wrong "down" (the pad's release has no position) (car)
+- A held lit arrow is no longer broken off by the finger's small moves on the pad (car)
+- A held arrow lets go by itself after 30 s at the latest (was 8 s) (car)
+
+**Known:** held up / down in Waze's free view moves the map only a little (left / right fine); a held touchpad arrow sometimes keeps going
+after the finger is off, at most 30 s (cause found, fix in the next version). Media > Source still shows Audi's Jukebox icon (car)
+
 ## 2026-12-25, v0.5 Beta
 **New**
 - Media > Source: the row is called "Android Auto" (it showed "Jukebox"); its icon is still Audi's Jukebox one (car)

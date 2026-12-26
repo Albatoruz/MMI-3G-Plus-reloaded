@@ -27,9 +27,10 @@ public class AppConnectTest {
         AppConnect.close(); say(o, "status phone=1 open=1"); Thread.sleep(200);
         ok("stuck case 1: 40 turns, then BACK: 'hide' gets through", seen(got, "hide")); ok("stuck case 2: a late 'open=1' does not open it again", !AppConnect.isOpen());
         ack(o, got); say(o, "status phone=1 open=0"); Thread.sleep(150); say(o, "status phone=1 open=1"); Thread.sleep(150); ok("later 'open=1' counts (phone connected)", AppConnect.isOpen());
-        int[] ks = { 17, 9, 11, 10, 12 }; String[] ws = { "ok", "back", "up", "home", "down" }; boolean right = true;
-        for (int i = 0; i < 5; i++) { got.clear(); right &= AppConnect.pressed(key(ks[i])); Thread.sleep(60); right &= count(got, ws[i]) == 1; right &= AppConnect.released(key(ks[i])); }
-        ok("button mapping: knob ok, upper left back, upper right up, lower left home, lower right down; none reaches Audi", right); ack(o, got); got.clear();
+        int[] ks = { 17, 15, 9, 11 }; String[] ws = { "ok", "back", "home", "search" }; boolean right = true;
+        for (int i = 0; i < ks.length; i++) { got.clear(); right &= AppConnect.pressed(key(ks[i])); Thread.sleep(60); right &= count(got, ws[i]) == 1; right &= AppConnect.released(key(ks[i])); }
+        ok("button mapping (as mmi3g-endgame): knob ok, BACK back, upper left home, upper right assistant; none reaches Audi", right); got.clear(); boolean low = AppConnect.pressed(key(10)) && AppConnect.released(key(10)) && AppConnect.pressed(key(12)) && AppConnect.released(key(12)); Thread.sleep(80); int sentKeys = 0; for (int i = 0; i < got.size(); i++) if (((String) got.get(i)).indexOf(" note ") < 0 && ((String) got.get(i)).indexOf(" seq ") < 0) sentKeys++; ok("  lower left and lower right: free, kept from Audi, no key sent", low && sentKeys == 0);
+        got.clear(); boolean telk = AppConnect.pressed(key(4)) && AppConnect.released(key(4)); Thread.sleep(100); ok("TEL short with Android Auto in front: its phone app", telk && count(got, "tel") == 1 && AppConnect.isOpen()); ack(o, got); got.clear();
         boolean pads = AppConnect.moved() && AppConnect.pad(0) && AppConnect.pad(1) && AppConnect.pad(4) && AppConnect.pad(2) && AppConnect.pad(3);
         for (int i = 43; i <= 48; i++) pads &= AppConnect.pressed(key(i)) && AppConnect.released(key(i));
         ok("open: touchpad, its number fields and sideways moves do not reach Audi's screen", pads && got.size() == 0);
@@ -49,17 +50,49 @@ public class AppConnectTest {
         got.clear(); boolean v1 = AppConnect.pressed(key(18)); Thread.sleep(80); boolean v2 = count(got, "search") == 0; boolean v3 = AppConnect.released(key(18)); Thread.sleep(150);
         ok("voice button short: ours, the assistant ('search') on letting go", v1 && v2 && v3 && count(got, "search") == 1); ack(o, got); got.clear();
         Field rp = AppConnect.class.getDeclaredField("pttReplay"); rp.setAccessible(true);
-        boolean h1 = AppConnect.pressed(key(18)), h2 = !AppConnect.pressed(key(23)), posted = rp.getBoolean(null);
-        if (!posted) rp.setBoolean(null, true);    // on the PC Audi's event queue is not there: as if our copy had been posted
-        boolean h4 = !AppConnect.pressed(key(18)), h3 = !AppConnect.released(key(18)); Thread.sleep(150);
-        System.out.println("    (our copy of the press posted on this PC: " + posted + ")");
-        ok("voice button held: Audi gets the held key, our copy of the press and the release; no assistant", h1 && h2 && h4 && h3 && count(got, "search") == 0);
+        Field ru = AppConnect.class.getDeclaredField("pttReplayUp"); ru.setAccessible(true);
+        boolean h1 = AppConnect.pressed(key(18)), h2 = AppConnect.pressed(key(23)), h3 = AppConnect.released(key(18)), posted = rp.getBoolean(null);
+        if (!posted) { rp.setBoolean(null, true); ru.setBoolean(null, true); }   // on the PC Audi's event queue is not there: as if our tap had been posted
+        boolean h4 = !AppConnect.pressed(key(18)), h5 = !AppConnect.released(key(18)); Thread.sleep(150);
+        System.out.println("    (our tap posted on this PC: " + posted + ")");
+        ok("voice button held: Audi's long-press key is kept back, on letting go Audi gets a short tap (press and release); no assistant", h1 && h2 && h3 && h4 && h5 && count(got, "search") == 0);
+        got.clear(); rp.setBoolean(null, false); ru.setBoolean(null, false);
+        boolean q1 = AppConnect.pressed(key(18)); Thread.sleep(950); boolean q2 = AppConnect.released(key(18));
+        rp.setBoolean(null, true); ru.setBoolean(null, true); boolean q3 = !AppConnect.pressed(key(18)), q4 = !AppConnect.released(key(18)); Thread.sleep(150);
+        ok("voice button held 0.95 s without Audi's long-press key: timed by us, Audi gets the short tap, no assistant", q1 && q2 && q3 && q4 && count(got, "search") == 0);
         got.clear(); boolean s1 = AppConnect.pressed(key(18)), s2 = AppConnect.released(key(18)); Thread.sleep(150);
         ok("  and the next short press is the assistant again", s1 && s2 && count(got, "search") == 1); ack(o, got); got.clear();
         // driving or parked
         Drive.video(true, 1); Thread.sleep(150); boolean d1 = count(got, "drive 1") == 1; Drive.video(true, 1); Drive.video(false, 0); Thread.sleep(150);
         ok("driving: 'drive 1' once; the same again and an invalid value send nothing", d1 && count(got, "drive 1") == 1 && count(got, "drive 0") == 0);
         Drive.video(false, 1); Thread.sleep(150); ok("parked again: 'drive 0'", count(got, "drive 0") == 1); ack(o, got); got.clear();
+        // the knob pushed sideways (joystick): one direction key per push, diagonals are only kept from Audi's screen
+        got.clear(); boolean j1 = AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 2, 0)), j2 = AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 2, 0));
+        AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 0, 0)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 8, 0));
+        boolean j3 = AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 3, 0)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 0, 0));
+        AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 4, 0)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 0, 0)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 6, 0)); Thread.sleep(150);
+        ok("joystick: a held direction once ('hold up', aa-hu repeats it), left, right, down, each ended; all kept from Audi", j1 && j2 && j3 && count(got, "hold up") == 1 && count(got, "hold dleft") == 1 && count(got, "hold dright") == 1 && count(got, "hold down") == 1 && count(got, "hold end") >= 3);
+        ack(o, got); got.clear();
+        // the touchpad: where the finger went down and came up goes to aa-hu, which tells a tap from a swipe
+        boolean t1 = AppConnect.padTouch(1, new TouchEvent(null, 10904, 0L, 0, 100, 120)); Thread.sleep(60); boolean t2 = AppConnect.padTouch(2, new TouchEvent(null, 10905, 0L, 0, 180, 125)); Thread.sleep(150);
+        boolean tl = false; for (int i = 0; i < got.size(); i++) tl |= ((String) got.get(i)).matches("\\d+ pad 100 120 180 125 \\d+ 0");
+        ok("touchpad: press and release positions go to aa-hu ('pad 100 120 180 125 ms 0'), not to Audi", t1 && t2 && tl);
+        got.clear(); boolean m1 = AppConnect.padMoved(new MoveEvent(null, 10464, 0L, 0, 100, 120, 100, 150)); Thread.sleep(150);
+        boolean ml = false; for (int i = 0; i < got.size(); i++) ml |= ((String) got.get(i)).endsWith(" padmove 100 150");
+        ok("touchpad: a slide goes to aa-hu as 'padmove X Y' (its end point), not to Audi", m1 && ml);
+        AppConnect.padTouch(1, new TouchEvent(null, 10904, 0L, 0, 20, 120)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 8, 0)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 0, 0));
+        got.clear(); AppConnect.padTouch(2, new TouchEvent(null, 10905, 0L, 0, 32767, 32767)); Thread.sleep(150);
+        boolean jl = false; for (int i = 0; i < got.size(); i++) jl |= ((String) got.get(i)).matches("\\d+ pad 20 120 32767 32767 \\d+ 1");
+        ok("touchpad: a touch the pad turned into a direction is marked (last number 1)", jl); ack(o, got); got.clear();
+        AppConnect.padTouch(1, new TouchEvent(null, 10904, 0L, 0, 120, 50)); boolean sy = AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 65, 0, 4, 0));
+        AppConnect.padTouch(2, new TouchEvent(null, 10905, 0L, 0, 32767, 32767)); Thread.sleep(150);
+        boolean sw = false, st = false; for (int i = 0; i < got.size(); i++) { String g = (String) got.get(i); sw |= g.endsWith(" swipe y 0 4"); st |= g.matches("\\d+ pad 120 50 32767 32767 \\d+ 1"); }
+        ok("touchpad mode 16: a swipe (key 65) goes to aa-hu as 'swipe y 0 4', and its touch is no tap", sy && sw && st); ack(o, got); got.clear();
+        AppConnect.padTouch(1, new TouchEvent(null, 10904, 0L, 0, 120, 40)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 2, 0));
+        AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 65, 0, 2, 0)); AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 64, 1, 1, 0)); Thread.sleep(120);
+        boolean noSw = count(got, "swipe y 0 2") == 0 && count(got, "swipe x 1 1") == 0 && count(got, "hold up") == 1;
+        AppConnect.padTouch(2, new TouchEvent(null, 10905, 0L, 0, 32767, 32767)); Thread.sleep(120);
+        ok("a lit arrow held: the pad's small swipes meanwhile are ignored, the arrow ends with the finger", noSw && count(got, "hold end") == 1); ack(o, got); got.clear(); ack(o, got); got.clear();
         // turn-by-turn lines from aa-hu: Audi's cluster is not there on the PC, the connection must go on
         say(o, "nav status 1"); say(o, "nav turn 8 0 0 Main Street"); say(o, "nav dist 250 20"); say(o, "status phone=1 open=1"); Thread.sleep(200);
         ok("nav lines do not disturb the connection", AppConnect.isConnected() && AppConnect.isOpen());
@@ -111,8 +144,8 @@ public class AppConnectTest {
             AppConnect.contextStart(3, 3); AppConnect.contextEnd(3, 3); AppConnect.contextStart(0, 0); AppConnect.contextEnd(0, 0); Thread.sleep(300);
             ok("camera on terminal 3: a change on terminal 0 does not end it", !turn(0));
             AppConnect.contextStart(0, 3); AppConnect.contextEnd(0, 3); Thread.sleep(900); ok("camera on terminal 3 ends", turn(0) && !new File("aacover").exists());
-            ok("BACK closes and is ours", press(15) && AppConnect.released(key(15)) && !AppConnect.isOpen()); ok("then BACK is Audi's", !press(15));
-            AppConnect.open(); Thread.sleep(300); ok("MEDIA closes and is Audi's", !press(2) && !AppConnect.isOpen());
+            ok("BACK is Android Auto's back: the screen stays", press(15) && AppConnect.released(key(15)) && AppConnect.isOpen()); AppConnect.pressed(key(15)); Thread.sleep(1100); ok("BACK held for a second closes it, and is ours", AppConnect.released(key(15)) && !AppConnect.isOpen()); ok("then BACK is Audi's", !press(15));
+            AppConnect.open(); Thread.sleep(300); ok("MEDIA short: ours, the phone's media app, Android Auto stays", press(2) && AppConnect.released(key(2)) && AppConnect.isOpen()); AppConnect.close(); Thread.sleep(300); ok("Android Auto not in front: MEDIA is Audi's", !press(2)); AppConnect.open(); Thread.sleep(300); AppConnect.pressed(key(5)); Thread.sleep(900); ok("NAV held: Android Auto closes for Audi's navigation", AppConnect.released(key(5)) && !AppConnect.isOpen()); AppConnect.open(); Thread.sleep(300); ok("RADIO closes and is Audi's", !press(1) && !AppConnect.isOpen());
             AppConnect.open(); Thread.sleep(300);
         } finally { p.destroy(); p.waitFor(); }
         Thread.sleep(500); ok("closed: the touchpad and the knob's sideways move are Audi's", !AppConnect.moved() && !AppConnect.pad(0) && !AppConnect.pad(1) && !AppConnect.pad(4) && !AppConnect.pad(2) && !AppConnect.pad(3) && !AppConnect.pressed(key(43)));

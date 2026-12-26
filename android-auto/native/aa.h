@@ -42,6 +42,9 @@ int aa_nap(double seconds);
 extern void (*aa_exit)(void);
 extern volatile int aa_hidden;
 void aa_night(int on);                  /* dark or light map; may come before a session */
+extern int aa_swipe_clicks;             /* the touchpad's swipe clicks for one step (file aa-swipe-clicks; default 3) */
+extern int aa_ud_style, aa_arrow_ms;      /* held up/down: 0 taps, 1 held down, 2 repeated downs (file aa-arrow-ud); interval (aa-arrow-ms) */
+extern int aa_arrow_repeat;             /* 1 (default) = a held arrow repeats as taps; 0 = held down on the phone (file aa-arrow-held, a test) */
 void aa_driving(int on);                /* above Audi's TV lock speed: Android Auto's driving restrictions; may come before a session */
 
 /* ---- protobuf writer / reader ---- */

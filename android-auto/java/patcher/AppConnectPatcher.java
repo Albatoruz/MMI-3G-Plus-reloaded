@@ -41,6 +41,13 @@ public class AppConnectPatcher implements Opcodes {
         MethodNode m = method(KEYS, name, "(" + ev + ")V"); LabelNode go = new LabelNode();
         m.instructions.insert(list(var(ALOAD, 1), call(AC, hook, "(" + ev + ")Z"), new JumpInsnNode(IFEQ, go), new InsnNode(RETURN), go)); stack(m, 1);
     }
+    /** if (AppConnect.padTouch(what, event)) return; the touchpad's press and release with their position */
+    static void touch(String name, int what) throws IOException {
+        String te = "Lde/audi/atip/hmi/event/TouchEvent;";
+        MethodNode m = method(KEYS, name, "(" + te + ")V"); LabelNode go = new LabelNode();
+        m.instructions.insert(list(new InsnNode(ICONST_0 + what), var(ALOAD, 1), call(AC, "padTouch", "(I" + te + ")Z"), new JumpInsnNode(IFEQ, go), new InsnNode(RETURN), go));
+        stack(m, 2);
+    }
     /** Nothing for Audi's screen while Android Auto is in front of it. */
     static void block(String name, String ev, int what) throws IOException {
         MethodNode m = method(KEYS, name, "(" + ev + ")V"); LabelNode go = new LabelNode(); InsnList l = new InsnList();
@@ -58,9 +65,13 @@ public class AppConnectPatcher implements Opcodes {
     public static void main(String[] a) throws Exception {
         jar = new ZipFile(a[0]);
         guard("keyTurned", WE, "turned"); guard("keyPressed", KE, "pressed"); guard("keyReleased", KE, "released");
-        block("keyMoved", "Lde/audi/atip/hmi/event/JoystickEvent;", -1);
+        guard("keyMoved", "Lde/audi/atip/hmi/event/JoystickEvent;", "joystick");          // the knob pushed sideways: Android Auto's direction keys
+        guard("touchPadPositionMoved", "Lde/audi/atip/hmi/event/MoveEvent;", "padMoved");   // the finger slides on the touchpad
         String[] pad = { "touchPadApproached", "touchPadPressed", "touchPadReleased", "touchPadAbandoned", "touchPadCharactersRecognized" };
-        for (int i = 0; i < pad.length; i++) block(pad[i], "Lde/audi/atip/hmi/event/TouchEvent;", i);
+        for (int i = 0; i < pad.length; i++) {
+            if (i == 1 || i == 2) touch(pad[i], i);          // pressed / released: with the finger's position (a swipe or a tap)
+            else block(pad[i], "Lde/audi/atip/hmi/event/TouchEvent;", i);
+        }
 
         MethodNode m = method(DISP, "switchContext", "(IILde/audi/atip/hmi/IDisplayListener;)V".replace("de/audi/atip/hmi/IDisplayListener", listener()));
         atReturns(m, () -> list(var(ILOAD, 1), var(ILOAD, 2), call(AC, "contextEnd", "(II)V")));

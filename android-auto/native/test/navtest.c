@@ -8,7 +8,8 @@ static char got[16][200]; static int ngot, bad;
 static unsigned char sent[8192]; static size_t sentn; static int sentch, sentid;
 void aa_log(const char *f, ...) { (void)f; }
 uint64_t aa_mono_us(void) { return 0; }
-double aa_uptime(void) { return 0; }
+static double fake_now = 100.0;
+double aa_uptime(void) { return fake_now; }    /* a clock that has run for a while (0 means "nothing measured"); the hold test moves it */
 int aa_recv(aa_msg_t *m, int t) { (void)m; (void)t; return -1; }
 int aa_send(int ch, int id, const void *b, size_t n, int c) { (void)c; sentch = ch; sentid = id; sentn = n < sizeof sent ? n : sizeof sent; memcpy(sent, b, sentn); return 0; }
 int aa_tls_handshake(const char *a, const char *b) { (void)a; (void)b; return -1; }
@@ -47,6 +48,69 @@ int main(void)
     sentn = 0; sd_response();
     { size_t i; int found = 0; for (i = 0; i + 2 < sentn; ++i) if (sent[i] == 0x42 && sent[i + 2] == 0x08) found = 1;
       check("service list has a navigation service (field 8)", found); }
+    /* the touchpad as the car showed it: no position at the release (32767), slides as "padmove", edge presses as directions */
+    { int rot = 0, keys = 0; size_t k;
+#define COUNT() do { rot = keys = 0; for (k = 0; k + 2 < sentn; k++) { if (sent[k] == 0x32) rot = 1; } } while (0)
+      sentn = 0; command("padmove 120 40"); command("padmove 120 75"); command("padmove 120 110");
+      check("touchpad: a slide down of 70 units turns the knob (a rotary event sent)", sentn > 0 && sent[0] != 0);
+      sentn = 0; command("pad 120 40 32767 32767 300 0"); check("  its end does nothing more", sentn == 0);
+      { static const struct { const char *line; int key; const char *name; } t[] = {
+          {"pad 50 125 32767 32767 150 1", -1, "a lit arrow pressed (the pad sent its direction): the tap does nothing more"},
+          {"pad 50 125 32767 32767 150 0", 21, "tap on the left part -> left"},
+          {"pad 225 120 32767 32767 150 0", 22, "tap on the right part -> right"}, {"pad 135 40 32767 32767 150 0", 19, "tap on the top -> up"},
+          {"pad 140 205 32767 32767 150 0", 20, "tap on the bottom -> down"}, {"pad 136 124 32767 32767 150 0", -1, "one tap in the middle -> nothing yet"}, {"pad 138 121 32767 32767 150 0", 23, "a second tap in the middle -> select"},
+          {"pad 136 124 32767 32767 1500 0", -1, "a long touch -> nothing"}};
+        unsigned q;
+        for (q = 0; q < sizeof t / sizeof t[0]; q++) {
+            int found = 0; char nm[100];
+            sentn = 0; command(t[q].line);
+            for (k = 0; k + 1 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == (unsigned char)t[q].key) found = 1;
+            snprintf(nm, sizeof nm, "touchpad: %s", t[q].name); check(nm, t[q].key < 0 ? sentn == 0 : found);
+        }
+      }
+      (void)rot; (void)keys;
+    }
+    /* how long a button takes to show: against the pictures just before the key */
+    { static unsigned char mid[500], big[2000]; aa_msg_t m; m.ch = CH_VIDEO; m.flags = 3; m.id = AV_MEDIA;
+      key_at = 0; m.body = mid; m.n = sizeof mid; handle(&m); handle(&m);
+      command("ok"); check("a button starts a measurement", key_at != 0);
+      handle(&m); check("  pictures like those before it do not end it", key_at != 0);
+      m.body = big; m.n = sizeof big; handle(&m); check("  the first clearly bigger picture ends it", key_at == 0); }
+    /* a held arrow: repeated taps (default), or held down on the phone (aa-arrow-held, a test) */
+    { size_t k; int down = 0, up = 0;
+      sentn = 0; command("hold up"); check("held arrow: one step at once", sentn > 0 && hold_key == KEY_UP);
+      sentn = 0; hold_tick(); check("  nothing more before 0.25 s", sentn == 0);
+      hold_next = 0; hold_tick(); check("  then it repeats", sentn > 0);
+      command("hold end"); sentn = 0; hold_next = 0; hold_tick(); check("  and stops at its end", sentn == 0 && hold_key == 0);
+      aa_arrow_repeat = 0;
+      sentn = 0; command("hold up"); for (k = 0; k + 3 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == KEY_UP && sent[k + 2] == 0x10) down = sent[k + 3] == 1;
+      check("held-down test mode: key down at once", down && hold_down);
+      sentn = 0; command("hold end"); for (k = 0; k + 3 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == KEY_UP && sent[k + 2] == 0x10) up = sent[k + 3] == 0;
+      check("  key up at its end", up && !hold_down); aa_arrow_repeat = 1; }
+    /* swipes from the touchpad in mode 16: arrow steps, paced */
+    { size_t k; int n = 0;
+      pace_left = 0; pace_next = 0; sentn = 0; command("swipe y 0 4");
+      for (k = 0; k + 1 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == KEY_DOWN) n++;
+      check("swipe down (4 clicks = 2 steps at 3 clicks a step): the first down step at once", n >= 1 && pace_left == 1);
+      sentn = 0; pace_tick(); check("  the next one waits 60 ms", sentn == 0);
+      pace_next = 0; pace_tick(); check("  then it comes", sentn > 0 && pace_left == 0);
+      n = 0; pace_next = 0; sentn = 0; command("swipe x 1 3"); for (k = 0; k + 1 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == KEY_LEFT) n++;
+      check("swipe left (3 clicks): left steps", n >= 1);
+      pace_left = 0; sentn = 0; command("swipe y 0 0"); check("a swipe of 0 clicks: nothing", sentn == 0); }
+    /* MEDIA and NAV short presses: the phone's media and navigation apps (keys 65537, 65538) */
+    { size_t k; int m = 0, nv = 0;
+      sentn = 0; command("media"); for (k = 0; k + 4 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == 0x81 && sent[k + 2] == 0x80 && sent[k + 3] == 0x04) m = 1;
+      check("MEDIA: key 65537 to the phone", m);
+      sentn = 0; command("navigation"); for (k = 0; k + 4 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == 0x82 && sent[k + 2] == 0x80 && sent[k + 3] == 0x04) nv = 1;
+      check("NAV: key 65538 to the phone", nv);
+      nv = 0; sentn = 0; command("tel"); for (k = 0; k + 4 < sentn; k++) if (sent[k] == 0x08 && sent[k + 1] == 0x84 && sent[k + 2] == 0x80 && sent[k + 3] == 0x04) nv = 1;
+      check("lower left: key 65540 (the phone app) to the phone", nv);
+      { double t0; int downs = 0, ups = 0, longs = 0, j;
+        aa_ud_style = 2; sentn = 0; command("hold up");
+        for (t0 = 0; t0 < 60; t0++) { fake_now += 0.02; hold_tick(); for (j = 0; j + 7 < sentn; j++) if (sent[j] == 0x08 && sent[j + 1] == 0x13 && sent[j + 2] == 0x10) { if (sent[j + 3]) downs++; else ups++; if (sent[j + 6] == 0x20 && sent[j + 7] == 1) longs++; } sentn = 0; }
+        command("hold end"); for (j = 0; j + 4 < sentn; j++) if (sent[j] == 0x08 && sent[j + 1] == 0x13 && sent[j + 2] == 0x10 && !sent[j + 3]) ups++;
+        check("held up as repeated downs: downs marked as a long press, no up until the end, one up at the end", downs >= 5 && longs >= 4 && ups == 1);
+        aa_ud_style = 0; } }
     printf("RESULT %s\n", bad ? "PROBLEMS" : "all ok");
     return bad != 0;
 }

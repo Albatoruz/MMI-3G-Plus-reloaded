@@ -247,7 +247,7 @@ def public_card(a, info, put, pay, jxe):
     want = {n: pay[n] for n in MADE}; patch, mine, changed, own = delta.make(src, want)
     if delta.apply(src, patch) != want: stop("the differences do not give the same files")
     # our own longer texts (checked one by one): everything else of 12 letters or more could be Audi's and must not be on the card
-    ours = {b"Android Auto", b"/fs/tmpfs/aa/rgi.txt"}
+    ours = {b"Android Auto", b"/fs/tmpfs/aa/rgi.txt", b"plus/aa-pad-mode"}   # the last: the end of our own setting path /mnt/efs-persist/mmi3gplus/aa-pad-mode
     text = [x for x in re.findall(rb"[ -~]{12,}", own) if b"mmi3gplus" not in x and x not in ours]
     if text: stop("text that is not ours would be on the public card: %r" % text[:3])
     print("  differences: %d bytes, %d of our own, %d changed, for files of %d bytes" % (len(patch), mine, changed, sum(map(len, want.values()))))

@@ -27,14 +27,36 @@ In the main test car. "Short" = seen working, but not yet proven over many drive
 | Waze and Maps voice | through the car's speakers; the music is turned down and comes back |
 | Assistant | with the car's own microphone, also wirelessly. Worked with two phones in two cars, not with a third phone |
 | Day and night | from the car's light signal |
-| Controls | the car's knob and the four buttons around it (back, up, home, down) |
-| Steering wheel voice button | a short press starts the phone's assistant while a phone is connected. Short |
+| Controls | the knob, BACK, the buttons around the knob, NAV / MEDIA / TEL, the touchpad (A8) and the knob's joystick (A4/A5/A6): see [Buttons](#buttons). Short |
+| Steering wheel voice button | a short press starts the phone's assistant, held about a second it starts Audi's own voice control (while a phone is connected). Short |
 | Driving or parked | Android Auto gets its driving restrictions above the speed where Audi locks its own video pictures, from the car's own speed signal (no GPS needed). Short |
 | Turn arrows in the instrument cluster | arrow, street and distance from Google Maps or Waze, through Audi's own cluster; Audi's own route guidance has priority. Short, roundabouts not tried yet |
 | Audi's volume, climate and seat windows | appear over Android Auto. Short |
 | Reversing camera | always goes first, Android Auto comes back by itself |
 | "App connect" | in Audi's main menu with a Setup page; under Media > Source as "Android Auto" |
 | Music, calls, track info | stay on the MMI's own Bluetooth, as before |
+
+## Buttons
+While Android Auto is on the screen. The same layout as the [mmi3g-endgame](https://github.com/rtammekivi/mmi3g-endgame#buttons) project for
+the MMI 3G, so the keys feel the same across both Audi projects.
+
+| Button | Press | Hold |
+|---|---|---|
+| **Knob** | turn = scroll / move, press = select | |
+| **BACK** | Android Auto's back | 1 s: close Android Auto (back to Audi's menu) |
+| **Upper left** (next to the knob) | Android Auto's app menu | |
+| **Upper right** | the phone's assistant | |
+| **Lower left, lower right** | nothing yet (free) | |
+| **NAV** | the phone's navigation app | 0.8 s: Audi's navigation |
+| **MEDIA** | the phone's media app | 0.8 s: Audi's media screen |
+| **TEL** | Android Auto's phone app | 0.8 s: Audi's phone |
+| **Steering wheel voice button** | the phone's assistant | about 1 s, then let go: Audi's own voice control |
+| **Touchpad** (A8) | swipe = arrow steps, the lit arrows = one step (held: repeats), double tap in the middle = select | |
+| **Joystick** (the knob pushed sideways, A4/A5/A6) | arrows (held: repeats) | |
+| RADIO, CAR, SETUP, INFO and Audi's other keys | Audi's, Android Auto goes to the background | |
+| Volume, mute, next / previous, the wheel's roller | Audi's, as always (the music plays over Bluetooth) | |
+
+NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Android Auto has no key for its split-screen home view.
 
 ## Tested cars
 | Car | Software | Result |
@@ -50,13 +72,17 @@ In the main test car. "Short" = seen working, but not yet proven over many drive
   after a wake from sleep within seconds. Why, and how to switch the waiting off: [docs/WIRELESS-START.md](docs/WIRELESS-START.md)
 - **Google Earth:** the second car, with Google Earth on, had noticeable lag spikes; Google Earth used about a tenth of the processor there. The main test car has it switched off
 - **Galaxy S25 Ultra:** its picture was glitchy with v0.3, because its full pictures (key frames) were too big. Since v0.4 the program makes room by itself, and a tester's S25 Ultra works over USB. If your picture is glitchy, look for `is too big` in the log and please report your phone
-- **Not proven yet:** staying installed over many nights parked (one night: fine), and long drives with the v0.5 programs (short drives: fine)
-- **Cluster arrows off:** a file `aa-no-cluster` beside `aa.conf`
+- **Not proven yet:** staying installed over many nights parked (one night: fine), and long drives with the v0.5.5 programs (short drives: fine)
+- **Cluster arrows off:** a file `aa-no-cluster` beside `aa.conf`. More settings without a new install (touchpad, swipe sensitivity, picture lead): [docs/TESTERS.md](docs/TESTERS.md#settings-without-a-new-install)
+- **Buttons and the screen:** most of the time between a button and the screen is the phone's (it draws the new picture and sends it) and the
+  video chip's (it keeps a few pictures in hand). A file `aa-lead` (1-12, the program's default 4) makes the chip keep fewer: quicker, but it may stutter
 
 ## What does not work yet
-- **Holding the steering wheel's voice button** should start Audi's own voice control, but does not yet while a phone is connected (a short press, the assistant, works)
+- **Touchpad, held up / down in Waze's free view:** the map moves a little and stops (left and right keep moving; swipes up and down work)
+- **A held touchpad arrow can keep going** after the finger is off (seen twice, it stops by itself after at most 30 s; found, fix in the next version)
 - **Media > Source:** the "Android Auto" row still shows Audi's Jukebox icon
-- **The cluster's distance bar** close to a turn is not shown yet
+- **The cluster's distance bar** close to a turn is not shown yet; the cluster's current street is still Audi's navigation's
+- **The touchpad cannot drag a map smoothly** (Waze's free view moves in steps); swipes are arrow steps for now
 - No Android Auto system sounds
 - **Dropouts over USB:** the connection sometimes breaks while driving. Sometimes Android Auto comes back by itself, sometimes the phone has to be plugged in again
 - **Waze voice:** sometimes it sounds low quality or comes late. Not looked into yet
@@ -66,11 +92,11 @@ In the main test car. "Short" = seen working, but not yet proven over many drive
 ## The plan
 1. Wireless on more phones and over many drives; a faster start after switching on
 2. Fewer dropouts: go on after a short USB error instead of starting again
-3. Audi's own voice control on a long press of the steering wheel button; the distance bar in the cluster; an own icon in Media > Source
-4. Map in the instrument cluster (arrows work since v0.5)
-5. Collect results from other software versions and cars
-6. **Apple CarPlay**, once Android Auto is stable
-7. Later: the map in the instrument cluster (only ideas so far)
+3. The distance bar and the street name in the cluster; an own icon in Media > Source
+4. The sound through Android Auto instead of Bluetooth (music info and the media keys as Audi has them); smooth map dragging with the touchpad
+5. Map in the instrument cluster (arrows work since v0.5)
+6. Collect results from other software versions and cars
+7. **Apple CarPlay**, once Android Auto is stable
 
 ## Warning
 **Android Auto thinks the car is parked, so it does not lock anything while you drive. Set everything up before you drive off.**

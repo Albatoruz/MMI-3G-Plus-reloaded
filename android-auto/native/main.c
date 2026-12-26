@@ -77,6 +77,7 @@ static int no_usb;                   /* tests: never touch a phone */
 static const char *settings, *pages_file;
 static int rec_s;                    /* with --screen: record the first N seconds */
 static int lead = 6;                  /* --lead: pictures the live file is ahead of the clock */
+static int lead_file;                 /* a file aa-lead beside aa.conf overrides it (less = a quicker picture, more = steadier; a test) */
 static int chip;                     /* the video chip shows the picture (chipctl.c); 0 = our own decoder */
 static const char *live;             /* path to offer the live picture as a file (MMI player) */
 static const char *video_cmd, *speech_cmd, *system_cmd, *mic_cmd, *mic_prog;
@@ -469,6 +470,7 @@ static int own_command(char *out, size_t n)
     if (!strcmp(out, "sound on") || !strcmp(out, "sound off")) { snd_grant(out[7] == 'n'); return 1; }
     if (!strcmp(out, "night 1") || !strcmp(out, "night 0")) { aa_night(out[6] == '1'); return 1; }
     /* driving at once; parked only after 3 s below Audi's speed (around that speed it went on and off every second, car 2026-12-25) */
+    if (!strncmp(out, "note ", 5)) { aa_log("App connect: %.100s", out + 5); return 1; }      /* a line for our log, e.g. the touchpad mode */
     if (!strcmp(out, "drive 1")) { park_at = 0; aa_driving(1); return 1; }
     if (!strcmp(out, "drive 0")) { if (!park_at) park_at = aa_uptime() + 3; return 1; }
     if (!strcmp(out, "window 1") || !strcmp(out, "window 0")) { window_over(wanted && out[7] == '1'); return 1; }
@@ -682,7 +684,21 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--no-usb")) no_usb = 1;
         else if (!strcmp(argv[i], "--wifi") && i + 1 < argc) { wifi = argv[++i]; aa_ping = 1; }
         else if (!strcmp(argv[i], "--wifi-too") && i + 1 < argc) aa_wifi_too = argv[++i];
-        else if (!strcmp(argv[i], "--settings") && i + 1 < argc) settings = argv[++i];
+        else if (!strcmp(argv[i], "--settings") && i + 1 < argc) {
+            char f[600]; const char *e; FILE *g;
+            settings = argv[++i];
+            e = strrchr(settings, '/'); if (!e) e = strrchr(settings, '\\');
+            snprintf(f, sizeof f, "%.*saa-arrow-held", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { fclose(g); aa_arrow_repeat = 0; }      /* a test: a held arrow held down on the phone instead of repeated */
+            snprintf(f, sizeof f, "%.*saa-arrow-ud", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { char w[16] = ""; if (fscanf(g, "%15s", w) == 1) aa_ud_style = !strcmp(w, "downs") ? 2 : !strcmp(w, "held") ? 1 : 0; fclose(g); aa_log("held up/down: %s (file aa-arrow-ud)", aa_ud_style == 2 ? "repeated downs" : aa_ud_style == 1 ? "held down" : "taps"); }
+            snprintf(f, sizeof f, "%.*saa-arrow-ms", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { int v = 0; if (fscanf(g, "%d", &v) == 1 && v >= 30 && v <= 500) aa_arrow_ms = v; fclose(g); }
+            snprintf(f, sizeof f, "%.*saa-lead", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { int v = 0; if (fscanf(g, "%d", &v) == 1 && v >= 1 && v <= 12) lead_file = v; fclose(g); }
+            snprintf(f, sizeof f, "%.*saa-swipe-clicks", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { int v = 0; if (fscanf(g, "%d", &v) == 1 && v >= 1 && v <= 20) aa_swipe_clicks = v; fclose(g); }
+        }
         else if (!strcmp(argv[i], "--record") && i + 1 < argc) rec_s = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--unacked") && i + 1 < argc) o.unacked = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--live") && i + 1 < argc) live = argv[++i];
@@ -724,6 +740,7 @@ int main(int argc, char **argv)
     cmd_listen(port);
     aa_tls_prepare(o.crt, o.key);        /* now, not when a phone calls: a busy MMI after power-on needs seconds for it */
 #ifdef AA_SCREEN
+    if (lead_file) { aa_log("picture lead %d from aa-lead (the start script gave %d)", lead_file, lead); lead = lead_file; }
     if (live && livefile_start(live, (o.res == 2 ? 1280 : 800) - o.margin_w, (o.res == 2 ? 720 : 480) - o.margin_h, 30, lead, aa_log)) return 1;
 #endif
 #ifdef AA_SCREEN
