@@ -327,7 +327,7 @@ static void message(char *m)
     } else if (strstr(m, "BSS_SPPCRD_Connect") || strstr(m, "BSS_BTHS_Connect")) {
         if (!ok) {
             say("accepting failed: ", e);
-            if (!retry_at && form == 1 && pend_addr[0]) { retry_at = time(0) + 2; say("trying once more in 2 s", ""); }
+            if (!retry_at && form == 1 && pend_addr[0]) { retry_at = time(0) + 5; say("trying once more in 5 s", ""); }   /* 5 s: the phone often knocks again by itself within 1-2 s (car 2026-12-26), a new knock cancels this */
             return;
         }
         retry_at = 0;

@@ -43,6 +43,7 @@ extern void (*aa_exit)(void);
 extern volatile int aa_hidden;
 void aa_night(int on);                  /* dark or light map; may come before a session */
 extern int aa_swipe_clicks;             /* the touchpad's swipe clicks for one step (file aa-swipe-clicks; default 3) */
+extern int aa_proto_minor, aa_nav_type;                /* Android Auto version we ask for: 1.6 (file aa-proto-1.1 = 1.1) */
 extern int aa_ud_style, aa_arrow_ms;      /* held up/down: 0 taps, 1 held down, 2 repeated downs (file aa-arrow-ud); interval (aa-arrow-ms) */
 extern int aa_arrow_repeat;             /* 1 (default) = a held arrow repeats as taps; 0 = held down on the phone (file aa-arrow-held, a test) */
 void aa_driving(int on);                /* above Audi's TV lock speed: Android Auto's driving restrictions; may come before a session */
@@ -61,7 +62,14 @@ int pb_get_u(const unsigned char *d, size_t n, int field, uint64_t *out);
 
 /* ---- link: frames + TLS ---- */
 enum { CH_CONTROL = 0, CH_INPUT = 1, CH_SENSOR = 2, CH_VIDEO = 3, CH_MEDIA = 4, CH_SPEECH = 5,
-       CH_SYSTEM = 6, CH_MIC = 7, CH_NAV = 8, CH_MAX = 9 };
+       CH_SYSTEM = 6, CH_MIC = 7, CH_NAV = 8,
+       CH_CLUSTER = 9, CH_CINPUT = 10,
+       CH_MAX = 11 };
+extern int aa_key_mark;                 /* the key path log: the next video message is the changed picture (main follows it) */
+void aa_path_film(int r, double in_ms, double rd_ms);
+void aa_path_stamp(char *line);          /* takes App connect's key path stamps off a line (and keeps them for the log) */
+extern const char *aa_cluster_file;     /* the switch file for the cluster's map video (default /mnt/efs-persist/mmi3gplus/aa-cluster-video) */
+extern const char *aa_cluster_save;     /* where its first frames are kept for a check on the laptop */
 enum { F_FIRST = 1, F_LAST = 2, F_COMPLETE = 3, F_CONTROL = 4, F_ENC = 8 };
 
 typedef struct aa_msg { int ch, flags, id; const unsigned char *body; size_t n; } aa_msg_t;

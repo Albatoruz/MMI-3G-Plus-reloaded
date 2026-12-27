@@ -58,6 +58,7 @@ public final class AppConnect implements Runnable {
     private static String closeWhy = "?";
     private static long backAt;                    // when BACK went down
     static final int MED = 2, TEL = 4, NAV = 5;    // KeyEvent.KEY_MED, KEY_TEL, KEY_NAV
+    static final int MENU = 3;                     // the MENU key: Audi's main menu lights it (SystemSMM)
     static final long APP_HOLD_MS = 800;           // MEDIA / NAV held this long: Audi's own screen
     private static final long[] appAt = new long[8];
     private static final boolean[] passOn = new boolean[8];
@@ -105,8 +106,25 @@ public final class AppConnect implements Runnable {
         }
     }
 
-    /** A button for Android Auto. */
+    private static volatile long evWhen, evAt;     // the last key event: when Audi put it into its event queue, and when our hook got it
+
+    /** For the key path log: Audi's time of this event and ours (the hooks call it first). */
+    static void seen(Object e) {
+        try {
+            evAt = System.currentTimeMillis();
+            evWhen = e instanceof de.audi.atip.hmi.event.ATIPEvent ? ((de.audi.atip.hmi.event.ATIPEvent) e).getPosted() : 0L;     // put into Audi's event queue
+        } catch (Throwable t) {
+            evWhen = 0L;
+        }
+    }
+
+    /** A button for Android Auto. A line that follows a key event within 2 s carries the key path times (aa-hu strips them). */
     private static void send(String line) {
+        long now = System.currentTimeMillis();
+        if (evAt != 0 && now - evAt >= 0 && now - evAt < 2000L) {
+            line = line + " ~w" + evWhen + " e" + evAt + " q" + now;
+            evAt = 0;
+        }
         synchronized (queue) {
             if (queue.size() < MAX_KEYS) {
                 queue.addElement(line);
@@ -223,6 +241,7 @@ public final class AppConnect implements Runnable {
             open = true;
             view("show");
             padOurs();
+            lights();
         }
     }
 
@@ -233,6 +252,7 @@ public final class AppConnect implements Runnable {
         view("hide");
         menuNow();
         padBack();
+        lightsBack();
     }
 
     // ---- hooks: keys. true = ours, Audi does not get the key
@@ -250,6 +270,7 @@ public final class AppConnect implements Runnable {
     }
 
     public static boolean turned(WheelButtonEvent e) {
+        seen(e);
         try {
             start();
             spy("turn key " + e.getKeyCode() + " dir " + e.getDirection() + " clicks " + e.getClickCount());
@@ -291,6 +312,7 @@ public final class AppConnect implements Runnable {
     }
 
     public static boolean pressed(KeyEvent e) {
+        seen(e);
         try {
             start();
             int k = e.getKeyCode();
@@ -330,7 +352,7 @@ public final class AppConnect implements Runnable {
             switch (k) {                           // the user's own choice (2026-12-23; BACK on the real BACK button: 2026-12-26)
                 case KNOB: s = "ok"; break;
                 // as in the mmi3g-endgame project (user 2026-12-26: the same keys across Audi projects)
-                case NW: s = "home"; break;               // Android Auto's home key: its app menu (it has no key for the split screen)
+                case NW: s = "home"; place = NW; lights(); break;   // Android Auto's home key: its app menu (it has no key for the split screen)
                 case NE: s = "search"; break;             // the assistant
                 case SW: down[k] = true; return true;     // free: not to Audi's screen behind us
                 case SE: down[k] = true; return true;     // free (endgame: Audi's sound menu); the music keys wait for the audio rework
@@ -395,6 +417,7 @@ public final class AppConnect implements Runnable {
 
     /** The release belongs to whoever got the press. */
     public static boolean released(KeyEvent e) {
+        seen(e);
         try {
             int k = e.getKeyCode();
             if (k == PTT && pttReplayUp && !down[PTT]) {
@@ -423,6 +446,7 @@ public final class AppConnect implements Runnable {
                         open();                    // from Audi's screens too: Android Auto comes to the front
                     }
                     send(k == MED ? "media" : k == NAV ? "navigation" : "tel");
+                    place = k; lights();               // that key is lit, as Audi lights its own
                 } else {
                     closeWhy = (k == MED ? "MEDIA" : k == NAV ? "NAV" : "TEL") + " held";
                     close();
@@ -460,6 +484,7 @@ public final class AppConnect implements Runnable {
 
     /** The knob pushed sideways (the joystick of the A4/A5/A6 controls): Android Auto's direction keys, one per push. */
     public static boolean joystick(JoystickEvent e) {
+        seen(e);
         try {
             start();
             if (!open || camera) {
@@ -494,6 +519,74 @@ public final class AppConnect implements Runnable {
     private static int padSaved = -1, padMode;     // Audi's mode before ours (-1 = ours is not set), the one we set
 
     /** Android Auto is in front: the touchpad tells where the finger is. Another mode for a test: its number in aa-pad-mode beside aa.conf. */
+    // ---- the key lights while Android Auto is in front (tester idea, 2026-12-27): as in Audi's menus, the key of the current place
+
+    private static int place;                      // where we sent Android Auto: MED, NAV, TEL, NW (its app menu), 0 = not known
+    private static int audiKey = -1;               // the hard key Audi itself lit last (0 = all off, -1 = not seen yet)
+    private static boolean ourLight;               // our own call is on its way through Audi's keyboard
+
+    /**
+     * Hook at the start of Audi's FwKbdDSI.setHKIlluminationExclusive (key >= 0) and setHKIlluminationOff (key = 0): Audi's own key light
+     * is noted, and while Android Auto is in front it is held back (ours stays). true = skip Audi's call.
+     */
+    public static boolean audiLight(int key) {
+        if (ourLight) {
+            return false;                          // ours: goes through
+        }
+        audiKey = key;
+        return open && !camera;
+    }
+
+
+    /** Leaving Android Auto: the key Audi had lit comes back (Audi lights a key only when its screen changes: car 2026-12-27). */
+    static void lightsBack() {
+        try {
+            KbdService k = Framework.getKeyboardService();
+            if (k == null || audiKey < 0) {
+                return;
+            }
+            ourLight = true;
+            try {
+                if (audiKey > 0) {
+                    k.setHKIlluminationExclusive(0, audiKey, true);
+                } else {
+                    k.setHKIlluminationOff(0);
+                }
+            } finally {
+                ourLight = false;
+            }
+        } catch (Throwable t) {
+            // the lights stay as they are
+        }
+    }
+
+    /** Audi's lights off (its MENU / MEDIA / Source key stayed lit), then the key of our place, as Audi's own apps light theirs. */
+    static void lights() {
+        try {
+            KbdService k = Framework.getKeyboardService();
+            if (k == null || !open || camera) {
+                return;
+            }
+            ourLight = true;
+            try {
+                k.setSKIlluminationOff(0);
+                if (place == MED || place == NAV || place == TEL) {
+                    k.setHKIlluminationExclusive(0, place, true);     // this key on, the other hard keys off
+                } else {
+                    // never all hard keys off: the touchpad then goes dark and dead (car 2026-12-27); MENU, as Audi's main menu
+                    k.setHKIlluminationExclusive(0, MENU, true);
+                    if (place == NW) {
+                        k.setSKIllumination(NW, true);
+                    }
+                }
+            } finally {
+                ourLight = false;
+            }
+        } catch (Throwable t) {
+            // the lights stay as they are
+        }
+    }
+
     static void padOurs() {
         try {
             if (padMode == 0) {
@@ -540,6 +633,7 @@ public final class AppConnect implements Runnable {
 
     /** The finger slides on the touchpad: its position for aa-hu (about 12 a second at most). */
     public static boolean padMoved(MoveEvent e) {
+        seen(e);
         try {
             if (!open || camera) {
                 return false;
@@ -560,6 +654,7 @@ public final class AppConnect implements Runnable {
 
     /** The touchpad pressed (what 1) and released (2): where the finger was, so aa-hu can tell a tap from a swipe. */
     public static boolean padTouch(int what, TouchEvent e) {
+        seen(e);
         boolean ours = pad(what);
         spy("pad " + (what == 1 ? "press" : "release") + " " + e.getX() + "," + e.getY() + " code " + e.getCode());
         try {
@@ -568,6 +663,9 @@ public final class AppConnect implements Runnable {
                 padY = e.getY();
                 padAt = System.currentTimeMillis();
                 padJoy = false;
+                if (lastJoy != 0) {
+                    send("hold end");              // the release of the touch before did not reach us: let that arrow go (car 2026-12-26: right stuck)
+                }
                 lastJoy = 0;                       // a new press of the same lit arrow counts again
             } else if (ours && what == 2 && padAt != 0) {
                 if (lastJoy != 0) {
@@ -640,6 +738,7 @@ public final class AppConnect implements Runnable {
             shown++;
             if (open && !camera) {
                 padOurs();                         // Audi's screen behind us may have set its own touchpad mode
+                lights();                          // ... and its own key lights
             }
             boolean was = camera;
             if (camera(display, false)) {
@@ -680,14 +779,39 @@ public final class AppConnect implements Runnable {
             m.setMaxRows(2);
             // as Audi's own row, [5] = usable. [4] picks the line style: 1 (Audi's) shows the name of source type [0], "Jukebox";
             // 2 shows the text of cell [1] (MediaScreenBag2, list 21413: line description 3, column mapping {8, 6, 1, 7})
-            int[] v = { 11, 0, 68, 2, 2, 1, 0, 0, 0 };
+            // [6] = 1: the icon cell's group 1, our own picture (sourceIcons), only once the list's table has it; 0 is Audi's Jukebox icon
+            int[] v = { 11, 0, 68, 2, 2, 1, iconsReady ? 1 : 0, 0, 0 };
             ListCell[] row = new ListCell[v.length];
             for (int i = 0; i < v.length; i++) {
                 row[i] = i == 1 ? (ListCell) new TextListCell(SOURCE_NAME) : new IntegerListCell(v[i]);
             }
             m.addRow(row);
+            sourceModel = m;
         } catch (Throwable t) {
             // the list stays Audi's
+        }
+    }
+
+    /** Our pictures for Media > Source, in Audi's media image folder (the install puts them there): normal, disabled, selected. */
+    static final int[] SOURCE_ICONS = { 8115, 28215, 28216, 28217 };
+    private static boolean iconsReady;
+    private static ListModelApp sourceModel;
+
+    /** Audi's list 21413 was made: its picture table gets our group after Audi's four (indices 16-19), same as Audi's table otherwise. */
+    public static void sourceIcons(de.audi.tghu.hmi.view.ListWidget w) {
+        try {
+            int[] audi = { 8115, 28081, 28081, 28081, 8115, 8115, 8115, 8115, 8115, 8885, 8886, 8887, 8115, 8700, 8888, 8889 };
+            int[] b = new int[audi.length + SOURCE_ICONS.length];
+            System.arraycopy(audi, 0, b, 0, audi.length);
+            System.arraycopy(SOURCE_ICONS, 0, b, audi.length, SOURCE_ICONS.length);
+            w.setBitmaps(b);
+            iconsReady = true;
+            ListModelApp m = sourceModel;          // our row came first: it gets our icon now
+            if (m != null && m.getLength() == 2) {
+                m.setCell(1, 6, new IntegerListCell(1));
+            }
+        } catch (Throwable t) {
+            // Audi's table stays, and our row keeps the Jukebox icon
         }
     }
 
@@ -743,6 +867,7 @@ public final class AppConnect implements Runnable {
         Sound.wanted(false);                       // the program is gone: the music gets its volume back
         Cluster.end();
         padBack();
+        lightsBack();
         try {
             if (s != null) {
                 s.close();
@@ -797,8 +922,10 @@ public final class AppConnect implements Runnable {
                 if (!open) {
                     menuNow();                     // left on the phone
                     padBack();
+                    lightsBack();
                 } else {
                     padOurs();                     // opened by aa-hu itself (a phone came, App connect starts by itself)
+                    lights();
                 }
             } else if (line.startsWith("seq ")) {
                 synchronized (queue) {
@@ -852,7 +979,12 @@ public final class AppConnect implements Runnable {
                         again1 = 0;
                     }
                     for (int i = 0; i < queue.size(); i++) {
-                        b.append((String) queue.elementAt(i)).append('\n');
+                        String l = (String) queue.elementAt(i);
+                        b.append(l);
+                        if (l.indexOf(" ~w") > 0) {
+                            b.append(" @").append(now);                  // when this batch was put together for the socket
+                        }
+                        b.append('\n');
                     }
                     queue.removeAllElements();
                     next = sooner(sooner(uncoverAt, again1), again2);

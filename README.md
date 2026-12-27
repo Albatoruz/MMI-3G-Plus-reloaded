@@ -79,20 +79,20 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 
 ## What does not work yet
 - **Touchpad, held up / down in Waze's free view:** the map moves a little and stops (left and right keep moving; swipes up and down work)
-- **A held touchpad arrow can keep going** after the finger is off (seen twice, it stops by itself after at most 30 s; found, fix in the next version)
-- **Media > Source:** the "Android Auto" row still shows Audi's Jukebox icon
-- **The cluster's distance bar** close to a turn is not shown yet; the cluster's current street is still Audi's navigation's
+- **The cluster's distance bar** close to a turn is not shown yet. The cluster's street line shows Audi's own street name: in our tests
+  Google Maps and Waze sent only the next street, not the one the car is on. We are still looking at other ways
 - **The touchpad cannot drag a map smoothly** (Waze's free view moves in steps); swipes are arrow steps for now
 - No Android Auto system sounds
 - **Dropouts over USB:** the connection sometimes breaks while driving. Sometimes Android Auto comes back by itself, sometimes the phone has to be plugged in again
-- **Waze voice:** sometimes it sounds low quality or comes late. Not looked into yet
+- **Waze voice:** sometimes it sounded low quality or came late; v0.5.6 has a fix, still to be confirmed over more drives
+- **Some cars react more slowly to the buttons** than our test car: v0.5.6 logs every step of a key, so a log from such a car shows where the time goes ([TESTERS.md](docs/TESTERS.md#the-detailed-button-log))
 - **Apple CarPlay does not work yet.** It is planned for the future; no work on it has started
 - **Not tried yet:** inserting the install card from the SD card in a car (on the second car the same card was started over SSH), other software versions, other models
 
 ## The plan
 1. Wireless on more phones and over many drives; a faster start after switching on
 2. Fewer dropouts: go on after a short USB error instead of starting again
-3. The distance bar and the street name in the cluster; an own icon in Media > Source
+3. The distance bar and the street name in the cluster
 4. The sound through Android Auto instead of Bluetooth (music info and the media keys as Audi has them); smooth map dragging with the touchpad
 5. Map in the instrument cluster (arrows work since v0.5)
 6. Collect results from other software versions and cars

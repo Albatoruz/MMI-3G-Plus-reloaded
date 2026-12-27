@@ -31,6 +31,8 @@ static resmgr_io_funcs_t iof;
 static pthread_t th_disp, th_tick;
 static char fpath[256];
 static long nread, lastoff;
+static long long mk_t0, mk_in, mk_rd;          /* the key path log: push, into the film, read by the player (us, 0 = not yet) */
+static int mk_on;
 
 static long long now_us(void)
 {
@@ -47,6 +49,7 @@ static int serve(pend_t *p, unsigned char *b)
     if (p->move) p->ocb->offset = p->off + r;
     if (r == 0) lg("live file: read at %ld -> end of file", p->off);
     nread += r / 1024; lastoff = p->off;
+    if (mk_on && !mk_rd && avilive_mark_state(av) == 3) mk_rd = now_us();
     MsgReply(p->rcvid, r, b, r);
     return 1;
 }
@@ -117,6 +120,7 @@ static void *tick_thread(void *x)
         usleep(5000);
         pthread_mutex_lock(&mx);
         if (nopen) avilive_tick(av, now_us());
+        if (mk_on && !mk_in && avilive_mark_state(av) >= 2) mk_in = now_us();
         for (i = 0; i < npend; ) if (serve(&pend[i], b)) pend[i] = pend[--npend]; else i++;
         if (nopen && ++n >= 2000) { char s[300]; n = 0; avilive_stats(av, s, sizeof s); lg("live file: read %ld KB, last at %ld; %s", nread, lastoff, s); }
         pthread_mutex_unlock(&mx);
@@ -154,6 +158,21 @@ static int attach(void)
     if (pthread_create(&th_disp, &pa, disp_thread, 0)) return -1;
     lg("live file: %s is now the live picture", fpath);
     return 0;
+}
+void livefile_mark(void)
+{
+    if (!av) return;
+    pthread_mutex_lock(&mx); avilive_mark_next(av); mk_t0 = now_us(); mk_in = mk_rd = 0; mk_on = 1; pthread_mutex_unlock(&mx);
+}
+int livefile_mark_times(double *in_ms, double *rd_ms)
+{
+    int r = 0; long long t = now_us();
+    if (!av) return 0;
+    pthread_mutex_lock(&mx);
+    if (mk_on && mk_rd) { *in_ms = mk_in ? (mk_in - mk_t0) / 1000.0 : -1; *rd_ms = (mk_rd - mk_t0) / 1000.0; mk_on = 0; r = 1; }
+    else if (mk_on && t - mk_t0 > 3000000) { *in_ms = mk_in ? (mk_in - mk_t0) / 1000.0 : -1; *rd_ms = -1; mk_on = 0; r = 2; }
+    pthread_mutex_unlock(&mx);
+    return r;
 }
 void livefile_push(const unsigned char *d, int n)
 {

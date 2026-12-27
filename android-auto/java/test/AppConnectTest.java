@@ -20,7 +20,7 @@ public class AppConnectTest {
         for (int i = 0; i < 50 && ss == null; i++) try { ss = new java.net.ServerSocket(5300, 5, java.net.InetAddress.getByName("127.0.0.1")); } catch (IOException e) { Thread.sleep(100); }
         java.net.Socket s = ss.accept(); final BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream())); OutputStream o = s.getOutputStream();
         final java.util.Vector got = new java.util.Vector();
-        Thread t = new Thread() { public void run() { try { String l; while ((l = in.readLine()) != null) got.add(System.currentTimeMillis() + " " + l); } catch (IOException e) { } } }; t.setDaemon(true); t.start();
+        Thread t = new Thread() { public void run() { try { String l; while ((l = in.readLine()) != null) { if (l.indexOf(" ~w") > 0) { stamped++; l = l.substring(0, l.indexOf(" ~w")); } got.add(System.currentTimeMillis() + " " + l); } } catch (IOException e) { } } }; t.setDaemon(true); t.start();
         say(o, "status phone=1 open=0"); Thread.sleep(200); ack(o, got);
         AppConnect.open(); Thread.sleep(150); ack(o, got); say(o, "status phone=1 open=1"); Thread.sleep(150); ok("fake: open", AppConnect.isOpen());
         for (int i = 0; i < 40; i++) AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0));
@@ -92,14 +92,42 @@ public class AppConnectTest {
         AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 65, 0, 2, 0)); AppConnect.turned(new WheelButtonEvent(null, 0, 0L, 64, 1, 1, 0)); Thread.sleep(120);
         boolean noSw = count(got, "swipe y 0 2") == 0 && count(got, "swipe x 1 1") == 0 && count(got, "hold up") == 1;
         AppConnect.padTouch(2, new TouchEvent(null, 10905, 0L, 0, 32767, 32767)); Thread.sleep(120);
-        ok("a lit arrow held: the pad's small swipes meanwhile are ignored, the arrow ends with the finger", noSw && count(got, "hold end") == 1); ack(o, got); got.clear(); ack(o, got); got.clear();
+        ok("a lit arrow held: the pad's small swipes meanwhile are ignored, the arrow ends with the finger", noSw && count(got, "hold end") == 1); ack(o, got); got.clear();
+        AppConnect.padTouch(1, new TouchEvent(null, 10904, 0L, 0, 220, 120)); AppConnect.joystick(new JoystickEvent(null, 0, 0L, 22, 4, 0));
+        AppConnect.padTouch(1, new TouchEvent(null, 10904, 0L, 0, 120, 120)); Thread.sleep(120);   // a new touch, the release of the one before lost
+        ok("a new touch while an arrow is still held (its release lost): the arrow is let go first", count(got, "hold dright") == 1 && count(got, "hold end") == 1);
+        AppConnect.padTouch(2, new TouchEvent(null, 10905, 0L, 0, 32767, 32767)); Thread.sleep(120); ack(o, got); got.clear(); ack(o, got); got.clear();
         // turn-by-turn lines from aa-hu: Audi's cluster is not there on the PC, the connection must go on
         say(o, "nav status 1"); say(o, "nav turn 8 0 0 Main Street"); say(o, "nav dist 250 20"); say(o, "status phone=1 open=1"); Thread.sleep(200);
         ok("nav lines do not disturb the connection", AppConnect.isConnected() && AppConnect.isOpen());
+        ok("key lines carry the key path stamps (for the log)", stamped > 10);
+        ok("key lights: Android Auto in front, Audi's own light is held back (ours stays)", AppConnect.audiLight(2) && AppConnect.audiLight(0));
+        java.lang.reflect.Field ak = AppConnect.class.getDeclaredField("audiKey"); ak.setAccessible(true);
+        ok("  and Audi's last light is noted for leaving (all off = 0)", ak.getInt(null) == 0);
+        Method street = Class.forName("org.mmi3gplus.appconnect.Cluster").getDeclaredMethod("street", new Class[] { String.class });
+        say(o, "nav road Kungla"); Thread.sleep(200); String st1 = (String) street.invoke(null, new Object[] { "Audi Road" });
+        say(o, "nav status 2"); Thread.sleep(200); String st2 = (String) street.invoke(null, new Object[] { "Audi Road" });
+        ok("the cluster's current street: the phone's while Android Auto guides, Audi's navigation's after", "Kungla".equals(st1) && "Audi Road".equals(st2));
+        java.lang.reflect.Field as = Class.forName("org.mmi3gplus.appconnect.Cluster").getDeclaredField("audiStreet"); as.setAccessible(true);
+        ok("  and Audi's last street is kept to put back when guidance ends", "Audi Road".equals(as.get(null)));
+        java.lang.reflect.Field dc = Class.forName("org.mmi3gplus.appconnect.Cluster").getDeclaredField("destChecked"); dc.setAccessible(true);
+        dc.setInt(null, 0);
+        de.audi.tghu.navi.app.rp.TripHandler$TripData offTrip = new de.audi.tghu.navi.app.rp.TripHandler$TripData();
+        say(o, "nav status 1"); say(o, "nav dest 83086 3875"); Thread.sleep(200);
+        ok("the cluster's destination from the phone: off without the file aa-cluster-dest", Class.forName("org.mmi3gplus.appconnect.Cluster").getDeclaredMethod("trip", new Class[] { de.audi.tghu.navi.app.rp.TripHandler$TripData.class }).invoke(null, new Object[] { offTrip }) == offTrip);
+        dc.setInt(null, 1);                               // as with the file
+        Method trip = Class.forName("org.mmi3gplus.appconnect.Cluster").getDeclaredMethod("trip", new Class[] { de.audi.tghu.navi.app.rp.TripHandler$TripData.class });
+        de.audi.tghu.navi.app.rp.TripHandler$TripData audiTrip = new de.audi.tghu.navi.app.rp.TripHandler$TripData(); audiTrip.distanceToNextDestination = 5000; audiTrip.etaModeActive = false;
+        de.audi.tghu.navi.app.rp.TripHandler$TripData tr1 = (de.audi.tghu.navi.app.rp.TripHandler$TripData) trip.invoke(null, new Object[] { audiTrip });
+        ok("the cluster's destination: the phone's distance and time while Android Auto guides (the driver's time mode kept)", tr1 != audiTrip && tr1.distanceToNextDestination == 83086 && tr1.timeToNextDestination == 3875 && tr1.etaValid && !tr1.etaModeActive);
+        say(o, "nav status 2"); Thread.sleep(200);
+        ok("  and Audi's own after guidance", trip.invoke(null, new Object[] { audiTrip }) == audiTrip);
+        say(o, "nav status 1"); say(o, "status phone=1 open=1"); Thread.sleep(150); ack(o, got); got.clear();
         AppConnect.pressed(key(17)); Thread.sleep(3500); ok("no answer for 3.5 s: still ours", AppConnect.pressed(key(17))); Thread.sleep(800);
         ok("no answer for 4.3 s: buttons are Audi's again", !AppConnect.pressed(key(17)) && !AppConnect.isOpen() && !turn(0));
         s.close(); ss.close(); Thread.sleep(300);
     }
+    static volatile int stamped;                    // key lines that came with the key path stamps (aa-hu takes them off)
     static void say(OutputStream o, String l) throws IOException { o.write((l + "\n").getBytes()); o.flush(); }
     static void ack(OutputStream o, java.util.Vector g) throws Exception { String l = null; for (int i = 0; i < g.size(); i++) { String x = (String) g.get(i); if (x.indexOf(" seq ") > 0) l = x.substring(x.indexOf(" seq ") + 1); } if (l != null) say(o, l); Thread.sleep(50); }
     static boolean seen(java.util.Vector g, String l) { return count(g, l) > 0; }
@@ -110,6 +138,9 @@ public class AppConnectTest {
     public static void main(String[] a) throws Exception {
         ok("Audi's KeyEvent keeps the key number", code(17) == 17 && new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0).getKeyCode() == 17 && new WheelButtonEvent(null, 0, 0L, 17, 1, 1, 0).getDirection() == 1);
         ok("program not running: keys stay Audi's", !press(17) && !turn(0) && !press(15));
+        ok("pictures: Audi's own numbers go to Audi's lookup (8700, 28214)", org.mmi3gplus.appconnect.Pictures.get(8700, null) == null && org.mmi3gplus.appconnect.Pictures.get(28214, null) == null);
+        ok("  our number without its file (or Audi's graphics) falls back to Audi's lookup, no crash", org.mmi3gplus.appconnect.Pictures.get(28215, null) == null);
+        ok("key lights: Android Auto not in front, Audi's own light goes through and is noted", !AppConnect.audiLight(5));
         Method rgi = Class.forName("org.mmi3gplus.appconnect.Cluster").getDeclaredMethod("rgi", new Class[] { int.class, int.class, int.class }); rgi.setAccessible(true);
         String[][] arrows = { { "8 0 0", "220 2 13 192" }, { "7 0 0", "220 2 13 64" }, { "36 0 0", "220 2 13 0" }, { "6 0 0", "220 2 13 224" }, { "9 0 0", "220 2 13 96" },
             { "11 0 0", "220 2 25 64" }, { "26 0 0", "220 3 19 192 255" }, { "24 0 0", "220 3 15 192 192" }, { "30 0 0", "220 2 29 0" }, { "39 0 0", "220 1 3" },

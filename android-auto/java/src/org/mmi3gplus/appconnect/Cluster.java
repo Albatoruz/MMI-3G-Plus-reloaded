@@ -6,6 +6,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.Vector;
 import org.dsi.ifc.navigation.DistanceToNextManeuver;
+import de.audi.tghu.navi.app.rp.TripHandler$TripData;
+import de.audi.atip.sysapp.SysApp;
 
 /**
  * Android Auto's turn-by-turn in Audi's instrument cluster: arrow, street and distance, through the same
@@ -33,6 +35,13 @@ public final class Cluster {
             } catch (Throwable t) {
                 checked = 1;
             }
+            try {                                  // for the map in the cluster: Audi offers it only with cluster variant 1
+                FileOutputStream o = new FileOutputStream(RECORD, true);
+                o.write(("cluster variant (SysConst 67) " + de.audi.atip.sysapp.SysConst.getSysConst(67) + "\n").getBytes("ISO-8859-1"));
+                o.close();
+            } catch (Throwable t) {
+                // only a record
+            }
         }
         return checked == 1;
     }
@@ -55,6 +64,23 @@ public final class Cluster {
                 if (!ours) {
                     guide(true);                           // a turn means guidance, also if the status came first or not at all
                 }
+            } else if (l.startsWith("nav road ")) {
+                String r = l.substring(9).trim();
+                synchronized (Cluster.class) {
+                    road = r.length() > 0 ? r : null;
+                }
+                if (ours && road != null) {
+                    mine(road);                                               // goes through street(): ours while we guide
+                }
+            } else if (l.startsWith("nav dest ")) {
+                String[] p = split(l.substring(9), 2);
+                int m = Integer.parseInt(p[0].trim());
+                long sec = Long.parseLong(p[1].trim());
+                synchronized (Cluster.class) {
+                    destMetres = m;
+                    destSeconds = sec;
+                }
+                ClusterService.getInstance().refreshTravelParameters();
             } else if (l.startsWith("nav dist ")) {
                 String[] p = split(l.substring(9), 2);
                 int m = Integer.parseInt(p[0]);
@@ -84,13 +110,26 @@ public final class Cluster {
             ours = on;
             if (!on) {
                 distance = null;
+                road = null;
+                destMetres = -1;
             }
         }
+
         ClusterService c = ClusterService.getInstance();
         if (!on) {
             c.updateTurnToStreet("");
+            mine(audiStreet);                      // Audi's last street back (parked, Audi may not send one for long: car 2026-12-27)
+        } else if (road != null) {
+            mine(road);
         }
         c.updateRgActive(on);
+        if (!on) {
+            try {
+                c.refreshTravelParameters();       // Audi's own distance and arrival time back
+            } catch (Throwable t) {
+                // nothing
+            }
+        }
     }
 
     private static boolean audiGuides() {
@@ -103,9 +142,68 @@ public final class Cluster {
 
     // ---- hooks in Audi's cluster code
 
+    private static String road;                    // the road the car is on, from the phone (Android Auto 1.6+)
+    private static String audiStreet = "";         // the last street Audi's own navigation gave
+    private static boolean mineNow;                // our own call is on its way through street()
+
+    private static void mine(String s) {
+        mineNow = true;
+        try {
+            ClusterService.getInstance().updateCurrentStreet(s);
+        } finally {
+            mineNow = false;
+        }
+    }
+
+    /** ClusterService.updateCurrentStreet(s): while Android Auto guides and knows the road, its road, not Audi's navigation's. */
+    public static String street(String audi) {
+        if (!mineNow && audi != null) {
+            audiStreet = audi;
+        }
+        String r = road;
+        return ours && r != null ? r : audi;
+    }
+
     /** ClusterService.c() and ClusterViewMode.refreshRGState(): Audi's guidance state, or ours. */
     public static boolean rg(boolean audi) {
         return audi || ours;
+    }
+
+    private static int destMetres = -1;            // Android Auto's distance to the destination (-1: none)
+    private static long destSeconds;               // and its time to the destination
+
+    private static int destChecked;                // 0 not looked yet, 1 on (file aa-cluster-dest), 2 off
+
+    /** Distance and arrival time from the phone in the cluster: not in v0.5.6 by default, only with the file aa-cluster-dest. */
+    private static boolean destOn() {
+        if (destChecked == 0) {
+            try {
+                destChecked = new File(DIR + "aa-cluster-dest").exists() ? 1 : 2;
+            } catch (Throwable t) {
+                destChecked = 2;
+            }
+        }
+        return destChecked == 1;
+    }
+
+    /** ClusterService.refreshTravelParameters(): distance and arrival time to the destination, ours while we guide (Audi's map keeps its own). */
+    public static TripHandler$TripData trip(TripHandler$TripData audi) {
+        try {
+            synchronized (Cluster.class) {
+                if (!ours || destMetres < 0 || !destOn()) {
+                    return audi;
+                }
+                TripHandler$TripData t = new TripHandler$TripData();
+                t.etaModeActive = audi == null || audi.etaModeActive;     // the driver's choice: arrival time or time left
+                t.etaValid = true;
+                t.timeToNextDestination = destSeconds;
+                t.etaToNextDestination = SysApp.getCurrentTime() + 1000L * destSeconds;
+                t.distanceToNextDestination = destMetres;
+                return t;
+            }
+        } catch (Throwable x) {
+            return audi;
+        }
     }
 
     /** ClusterService.refreshDistanceToNextManeuver(): ours while we guide. */

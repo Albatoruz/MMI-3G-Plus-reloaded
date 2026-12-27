@@ -30,4 +30,7 @@ void avilive_idle(avilive_t *a, int forget);      /* nobody reads any more; forg
 int avilive_waiting(avilive_t *a);      /* pictures from the phone not yet in the file */
 int avilive_want_key(avilive_t *a);     /* 1 once when the phone should send a key frame */
 void avilive_stats(avilive_t *a, char *s, int n);
+/* the key path log: the next pushed picture is followed: 1 waiting in the queue, 2 in the film, 3 read by the player (0 none) */
+void avilive_mark_next(avilive_t *a);
+int avilive_mark_state(avilive_t *a);
 #endif

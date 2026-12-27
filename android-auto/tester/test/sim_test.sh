@@ -9,7 +9,7 @@ check() { if eval "$2"; then PASS=$((PASS+1)); echo "  ok   $1"; else FAIL=$((FA
 sum() { cksum < "$1" | cut -d' ' -f1,2; }
 export MP_LSD_DIR="$U/efs/lsd" MP_FLASH_MOUNT="$U/efs" MP_PERSIST_MOUNT="$U/persist" MP_ROOT="$U/efs/mmi3gplus" MP_STATE="$U/persist/mmi3gplus" MP_HDD="$U/hdd" MP_RUN="$U/run" MP_TMP="$U/tmp" MP_TRAIN_FILE="$U/train" MP_MU_CFG="$U/9411.cfg" MP_JXE="$JXE" MP_KSH=bash MP_HOLD=0.1 MP_KILL=0 MP_LATE=300
 fresh() {
-    rm -rf "${SIM:?}/u" "${SIM:?}/sd" "${SIM:?}/undo"; mkdir -p "$U/efs/lsd" "$U/persist" "$U/hdd/music" "$U/tmp" "$U/bin"; touch "$U/9411.cfg"; echo song > "$U/hdd/music/a.mp3"
+    rm -rf "${SIM:?}/u" "${SIM:?}/sd" "${SIM:?}/undo"; mkdir -p "$U/efs/lsd/images/HMIMediaD4" "$U/persist" "$U/hdd/music" "$U/tmp" "$U/bin"; touch "$U/9411.cfg"; echo song > "$U/hdd/music/a.mp3"
     cp "$STOCK" "$U/efs/lsd/lsd.sh"; cp "$STOCK" "$U/efs/lsd/lsd_production.sh"; echo "HN+R_EU_AU_K0942_4" > "$U/train"
     for c in mount waitfor renice; do printf '#!/bin/sh\nexit 0\n' > "$U/bin/$c"; done; printf '#!/bin/sh\necho "$*" > "%s/j9.args"\n' "$U" > "$U/bin/j9"; chmod +x "$U/bin/"*
     ( cd "$U" && find . -type f -not -path './bin/*' | sort | xargs cksum ) > "$SIM/before"

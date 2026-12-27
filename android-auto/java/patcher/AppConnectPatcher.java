@@ -34,6 +34,23 @@ public class AppConnectPatcher implements Opcodes {
     static InsnList list(AbstractInsnNode... a) { InsnList l = new InsnList(); for (AbstractInsnNode i : a) l.add(i); return l; }
     static MethodInsnNode call(String o, String n, String d) { return new MethodInsnNode(INVOKESTATIC, o, n, d, false); }
     static VarInsnNode var(int op, int i) { return new VarInsnNode(op, i); }
+    /** is o one of c's super classes (a call of a grandparent's method with invokespecial is valid too) */
+    static boolean ancestor(ClassNode c, String o) {
+        try {
+            for (String s = c.superName; s != null && !s.equals("java/lang/Object"); ) {
+                if (s.equals(o)) return true;
+                ClassNode d = done.get(s);
+                if (d == null) {                          // read only: not marked for the output jar
+                    ZipEntry e = jar.getEntry(s + ".class"); if (e == null) return false;
+                    d = new ClassNode(); new ClassReader(jar.getInputStream(e)).accept(d, ClassReader.SKIP_CODE);
+                }
+                s = d.superName;
+            }
+        } catch (Exception e) {
+            // a class outside the jar: no
+        }
+        return false;
+    }
     static void stack(MethodNode m, int n) { m.maxStack += n; }
 
     /** if (hook(event)) return; */
@@ -95,14 +112,14 @@ public class AppConnectPatcher implements Opcodes {
         // driving or parked: the speed above which Audi locks its TV pictures
         m = method("de/audi/atip/sysapp/SysApp", "updateTVVelocityThreshold", "(ZI)V");
         m.instructions.insert(list(var(ILOAD, 1), var(ILOAD, 2), call(OURS + "Drive", "video", "(ZI)V"))); stack(m, 2);
-        windows();
+        windows(); sourceIcon();
 
         for (ClassNode c : done.values()) for (MethodNode x : c.methods) for (AbstractInsnNode i : x.instructions.toArray())
             if (i.getOpcode() == INVOKESPECIAL) {
                 // Audi's compiler for the MMI turned calls of Object's final methods into invokespecial: no real verifier takes that
                 MethodInsnNode q = (MethodInsnNode) i;
                 if (q.owner.equals("java/lang/Object") && (q.name.equals("wait") || q.name.startsWith("notify") || q.name.equals("getClass"))) q.setOpcode(INVOKEVIRTUAL);
-                else if (!q.name.equals("<init>") && !q.owner.equals(c.name) && !q.owner.equals(c.superName)) throw new IllegalStateException(c.name + "." + x.name + ": special call of " + q.owner + "." + q.name);
+                else if (!q.name.equals("<init>") && !q.owner.equals(c.name) && !ancestor(c, q.owner)) throw new IllegalStateException(c.name + "." + x.name + ": special call of " + q.owner + "." + q.name);
             }
         ClassNode[] all = done.values().toArray(new ClassNode[0]);
         for (ClassNode c : all) {
@@ -113,6 +130,32 @@ public class AppConnectPatcher implements Opcodes {
             FileOutputStream o = new FileOutputStream(f); o.write(b); o.close();
             System.out.println("  patched and verified " + c.name);
         }
+    }
+    /** Media > Source, list 21413: after Audi's setModelID(21413), AppConnect.sourceIcons(list) adds our icon's picture group to its table. */
+    static void sourceIcon() throws IOException {
+        String bag = "de/audi/tghu/media/hmi/d4/MediaScreenBag2", lw = "de/audi/tghu/hmi/view/ListWidget"; int n = 0;
+        for (MethodNode m : cls(bag).methods) {
+            for (AbstractInsnNode i : m.instructions.toArray()) {
+                if (!(i instanceof MethodInsnNode) || !((MethodInsnNode) i).name.equals("setModelID")) continue;
+                AbstractInsnNode v = i.getPrevious(), r = v == null ? null : v.getPrevious();
+                boolean ours = (v instanceof IntInsnNode && ((IntInsnNode) v).operand == 21413) || (v instanceof LdcInsnNode && Integer.valueOf(21413).equals(((LdcInsnNode) v).cst));
+                if (!ours) continue;
+                if (!(r instanceof VarInsnNode) || r.getOpcode() != ALOAD || !(((MethodInsnNode) i).owner.equals(lw) || ((MethodInsnNode) i).owner.equals("de/audi/tghu/hmi/view/AbstractWidget")) || !m.name.equals("mediaSourcesMain")) throw new IllegalStateException("list 21413 is built differently");
+                m.instructions.insert(i, list(var(ALOAD, ((VarInsnNode) r).var), call(AC, "sourceIcons", "(L" + lw + ";)V"))); stack(m, 1); n++;
+            }
+        }
+        if (n != 1) throw new IllegalStateException(n + " lists 21413");
+        // Audi's own key lights: noted, and held back while Android Auto is in front (AppConnect.audiLight)
+        String kb = "de/audi/tghu/fwkbd/FwKbdDSI";
+        MethodNode lx = method(kb, "setHKIlluminationExclusive", "(IIZ)V"); LabelNode go1 = new LabelNode();
+        lx.instructions.insert(list(var(ILOAD, 2), call(AC, "audiLight", "(I)Z"), new JumpInsnNode(IFEQ, go1), new InsnNode(RETURN), go1)); stack(lx, 1);
+        MethodNode lo = method(kb, "setHKIlluminationOff", "(I)V"); LabelNode go2 = new LabelNode();
+        lo.instructions.insert(list(new InsnNode(ICONST_0), call(AC, "audiLight", "(I)Z"), new JumpInsnNode(IFEQ, go2), new InsnNode(RETURN), go2)); stack(lo, 1);
+        // Audi finds pictures by number only among its own: HWGManager.getBitmap asks Pictures first (our numbers, our files)
+        String h = "de/audi/tghu/hmi/view/HWGManager", bm = "Lfi/hybrid/hwg/Bitmap;";
+        MethodNode g = method(h, "getBitmap", "(IIIZI)" + bm); LabelNode audi = new LabelNode();
+        g.instructions.insert(list(var(ILOAD, 1), var(ALOAD, 0), call(OURS + "Pictures", "get", "(IL" + h + ";)" + bm), new InsnNode(DUP),
+            new JumpInsnNode(IFNULL, audi), new InsnNode(ARETURN), audi, new InsnNode(POP))); stack(g, 2);
     }
     /** draw(): graphics.draw(rootComposite) becomes graphics.draw(Windows.pick(rootComposite, containers, their parents, layout, terminal)). */
     static void windows() throws IOException {
@@ -137,6 +180,10 @@ public class AppConnectPatcher implements Opcodes {
         after(method(cs, "c", "()V"), rc, "isRgActive", call(cl, "rg", "(Z)Z"));
         after(method(vm, "refreshRGState", "()V"), rc, "isRgActive", call(cl, "rg", "(Z)Z"));
         after(method(cs, "refreshDistanceToNextManeuver", "()V"), rc, "getDistanceToNextManeuver", call(cl, "distance", "(" + dn + ")" + dn));
+        String td = "Lde/audi/tghu/navi/app/rp/TripHandler$TripData;";          // distance and arrival time to the destination
+        after(method(cs, "refreshTravelParameters", "()V"), "de/audi/tghu/navi/app/rp/TripHandler", "getTripData", call(cl, "trip", "(" + td + ")" + td));
+        MethodNode s = method(cs, "updateCurrentStreet", "(Ljava/lang/String;)V");     // the street: ours while Android Auto guides
+        s.instructions.insert(list(var(ALOAD, 1), call(cl, "street", "(Ljava/lang/String;)Ljava/lang/String;"), var(ASTORE, 1))); stack(s, 1);
         MethodNode m = method(cs, "updateRGIString", "([S)V");
         m.instructions.insert(list(var(ALOAD, 1), call(cl, "record", "([S)V"))); stack(m, 1);
     }

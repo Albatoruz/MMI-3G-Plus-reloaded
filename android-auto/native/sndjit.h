@@ -16,6 +16,6 @@ static int jit_take(jit_t *j, short *out, int eof, double now)
         memcpy(out, j->q, k * 2); j->n -= k * 2; memmove(j->q, j->q + k * 2, j->n); j->last = now; j->started = 1; return k;
     }
     if (eof) return -2;
-    if (now - j->last < 0.08) return -1;                /* the output holds 0.116 s */
+    if (now - j->last < 0.08) return -1;                /* the output holds 0.19 s */
     j->hold = 1; j->since = now; j->gaps++; return 0;
 }

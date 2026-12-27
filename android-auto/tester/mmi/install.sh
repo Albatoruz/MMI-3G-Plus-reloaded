@@ -10,7 +10,7 @@ refuse() { clean; result failed 1 "NOTHING CHANGED: $*"; }
 # After the first change: leave Audi's start in charge.
 broken() { clean; echo "switched off: the install stopped" > "${STATE}/disabled"; result stopped 1 "NOT INSTALLED: $*"; }
 want_of() { while read -r _c _s _f; do [ "$_f" = "$1" ] && { echo "$_c $_s"; return 0; }; done < "${PAY}/manifest.txt"; return 1; }
-dest_of() { case "$1" in program/*) echo "${AA}/${1#program/}" ;; flash/*) echo "${MP_ROOT}/${1#flash/}" ;; wrapper.sh) echo "${LSD_DIR}/lsd.sh" ;; esac; }
+dest_of() { case "$1" in program/*) echo "${AA}/${1#program/}" ;; flash/*) echo "${MP_ROOT}/${1#flash/}" ;; images/*) echo "${LSD_DIR}/${1}" ;; wrapper.sh) echo "${LSD_DIR}/lsd.sh" ;; esac; }
 
 # The menu files are put together here from the MMI's own menu software if the card holds only the differences (menu.aap).
 src_of() { case "$1" in flash/mmi3gplus.jar|flash/bundles.properties) [ -f "${PAY}/menu.aap" ] && { echo "${TMP_DIR}/${1#flash/}"; return 0; } ;; esac; echo "${PAY}/$1"; }
@@ -89,6 +89,13 @@ if [ -f "${PAY}/menu.aap" ]; then
         [ "$(sum_of "$(src_of "$_f")")" = "$(want_of "$_f")" ] || refuse "$_f did not come out right: copy the card again"
     done
 fi
+
+# our Media > Source pictures go into Audi's media picture folder: it must be there, and our numbers must not be Audi's own pictures
+while read -r _c _s _f; do
+    case "$_f" in images/*) ;; *) continue ;; esac
+    _d=$(dest_of "$_f"); [ -d "${_d%/*}" ] || refuse "Audi's picture folder for $_f is not there"
+    [ ! -f "$(dest_of "$_f")" ] || [ "$(sum_of "$(dest_of "$_f")")" = "$_c $_s" ] || refuse "Audi has its own picture where $_f would go"
+done < "${PAY}/manifest.txt"
 
 # 4. room to write
 make_writable "$LSD_DIR" "$FLASH_MNT" || refuse "the menu's flash is not writable"

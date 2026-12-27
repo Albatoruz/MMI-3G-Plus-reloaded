@@ -107,6 +107,17 @@ car's microphone; `aa-film20` = the older picture film, which starts again every
 `aa-lead` with a number (1 to 12) = pictures the video chip keeps in hand (the start script gives 4): fewer = quicker buttons, but it may stutter.
 `aa-arrow-ud` with `taps` (default, as left and right), `downs` or `held` = how a held up / down arrow is sent (a test for Waze's free view).
 `aa-arrow-ms` with a number (30 to 500, default 80) = milliseconds between the steps of a held arrow.
+`aa-proto-1.1` = ask the phone for Android Auto 1.1 instead of 1.6 (no current street in the cluster; only if a phone has problems with 1.6).
 `aa-arrow-held` = a held arrow is held down on the phone instead of repeated (a test: Waze's free view did not move with it).
 `aa-diary.log` there is the diary: one line per important event, kept over restarts.
 `aa-last.log` there holds the end of the last broken session.
+
+## The detailed button log
+Since v0.5.6 the normal log (`aa-log.txt` in the report) times every button on its way. Nothing to switch on. Send us a log after a few
+minutes of normal use if the buttons feel slow. The lines:
+- `path <key>: Audi .. ms, App connect .. ms, its queue .. ms, to us .. ms, ours .. ms, phone .. ms`: the time in Audi's menu software
+  before App connect saw the key, in App connect, on the way to our program, in our program, and until the phone's new picture
+  arrived (`?` = not measurable on this MMI)
+- `path <key>: into our film after .. ms, read by Audi's player after .. ms`: the new picture on its way to the video chip
+- `path summary`: the middle value of each step over the last keys, once a minute
+- `load: the MMI's processor busy ..%, aa-hu ..%`: every 30 s

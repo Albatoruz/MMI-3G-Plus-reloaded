@@ -36,6 +36,17 @@ int main(void)
     msg(0x8006, &p); check("new state message -> 'nav turn 35 3 270 Exit Road'", ngot == 1 && !strcmp(got[0], "nav turn 35 3 270 Exit Road"));
     pb_init(&p); pb_init(&q); pb_init(&r); pb_u(&r, 1, 1200); pb_msg(&q, 1, &r); pb_u(&q, 2, 60); pb_msg(&p, 1, &q);
     msg(0x8007, &p); check("new position message -> 'nav dist 1200 60'", ngot == 1 && !strcmp(got[0], "nav dist 1200 60"));
+    {   pb_t rd2; pb_init(&p); pb_init(&q); pb_init(&r); pb_init(&rd2); pb_u(&r, 1, 900); pb_msg(&q, 1, &r); pb_u(&q, 2, 50); pb_msg(&p, 1, &q);
+        pb_bytes(&rd2, 1, "Main Street", 11); pb_msg(&p, 3, &rd2);
+        msg(0x8007, &p); check("position with the current road -> 'nav road Main Street', then 'nav dist 900 50'", ngot == 2 && !strcmp(got[0], "nav road Main Street") && !strcmp(got[1], "nav dist 900 50"));
+        pb_init(&p); pb_init(&q); pb_init(&r); pb_u(&r, 1, 800); pb_msg(&q, 1, &r); pb_u(&q, 2, 40); pb_msg(&p, 1, &q); pb_msg(&p, 3, &rd2);
+        msg(0x8007, &p); check("  the same road again: only the distance", ngot == 1 && !strcmp(got[0], "nav dist 800 40")); }
+    {   pb_t p, s, d, k; pb_init(&p); pb_init(&s); pb_init(&d); pb_init(&k);            /* Google Maps' position with its destination (car 2026-12-27) */
+        pb_u(&d, 1, 700); pb_msg(&s, 1, &d); pb_u(&s, 2, 30); pb_msg(&p, 1, &s);
+        pb_u(&k, 1, 83086); pb_str(&k, 2, "83"); pb_u(&k, 3, 2); pb_init(&d); pb_msg(&d, 1, &k); pb_str(&d, 2, "10:32 PM"); pb_u(&d, 3, 3875); pb_msg(&p, 2, &d);
+        msg(0x8007, &p); check("position with a destination -> 'nav dest 83086 3875' and the distance", ngot == 2 && !strcmp(got[0], "nav dest 83086 3875") && !strcmp(got[1], "nav dist 700 30"));
+        pb_init(&p); pb_init(&s); pb_init(&k); pb_u(&k, 1, 650); pb_msg(&s, 1, &k); pb_u(&s, 2, 28); pb_msg(&p, 1, &s); pb_msg(&p, 2, &d);
+        msg(0x8007, &p); check("  the same destination again: only the distance", ngot == 1 && !strcmp(got[0], "nav dist 650 28")); }
     pb_init(&p); pb_u(&p, 1, 1); msg(0x8099, &p); check("unknown message: nothing", ngot == 0);
     s.nav = 0; pb_init(&p); pb_u(&p, 1, 2); msg(0x8003, &p); check("without a listener: no crash", 1);
     /* driving status */
@@ -111,6 +122,11 @@ int main(void)
         command("hold end"); for (j = 0; j + 4 < sentn; j++) if (sent[j] == 0x08 && sent[j + 1] == 0x13 && sent[j + 2] == 0x10 && !sent[j + 3]) ups++;
         check("held up as repeated downs: downs marked as a long press, no up until the end, one up at the end", downs >= 5 && longs >= 4 && ups == 1);
         aa_ud_style = 0; } }
+    {   char c[] = "left ~w1000 e1010 q1015 @1022", d[] = "music playkey";       /* the key path log's stamps (App connect adds them) */
+        aa_path_stamp(c); check("key path stamps are taken off the line", !strcmp(c, "left"));
+        check("  and read: Audi 10 ms, App connect 5 ms, its queue 7 ms", st_have && st_audi == 10 && st_hook == 5 && st_queue == 7);
+        st_have = 0; aa_path_stamp(d); check("  a line without stamps stays as it is", !strcmp(d, "music playkey") && !st_have);
+        { char e[] = "ok ~w99999999999 e1010 q1015 @1022"; aa_path_stamp(e); check("  Audi's time on another clock: unknown", !strcmp(e, "ok") && st_audi < 0); } }
     printf("RESULT %s\n", bad ? "PROBLEMS" : "all ok");
     return bad != 0;
 }

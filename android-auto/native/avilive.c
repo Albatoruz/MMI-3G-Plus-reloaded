@@ -20,7 +20,7 @@ long avilive_sample = 81920;
 #define TAIL (SAMPLE * 22 + SAMPLE * 2 / 5)      /* 1792 KB at 80 KB a picture */
 #define QMAX 64
 #define QDROP 20                /* more waiting frames than this: ask for a key frame and jump to it */
-typedef struct { unsigned char *d; int n, key; } au_t;
+typedef struct { unsigned char *d; int n, key, mark; } au_t;
 struct avilive {
     narrow_t *nr; void (*log)(const char *, ...);
     int cw, ch, vw, vh, fps, lead;
@@ -32,7 +32,10 @@ struct avilive {
     au_t q[QMAX]; int qn;
     int need_key, want_key, playing;
     long long t0, last_want; long frames, real, dropped, errors, catchup;
+    int mark_next, mark_state; long long mark_end;   /* the key path log: the followed picture and where it ends in the film */
 };
+void avilive_mark_next(avilive_t *a) { a->mark_next = 1; a->mark_state = 1; }
+int avilive_mark_state(avilive_t *a) { return a->mark_state; }
 
 static void le32(unsigned char *p, unsigned long v) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24); }
 static void h4(avilive_t *a, const char *s) { memcpy(a->hdr + a->hdrn, s, 4); a->hdrn += 4; }
@@ -232,7 +235,7 @@ void avilive_push(avilive_t *a, const unsigned char *d, int n)
     a->q[a->qn].d = (unsigned char *)malloc((size_t)n);
     if (!a->q[a->qn].d) { a->errors++; a->need_key = 1; return; }
     if (key) { if (a->qn) { a->catchup++; a->dropped += a->qn; { unsigned char *k = a->q[a->qn].d; a->q[a->qn].d = 0; i = a->qn; a->q[i].d = 0; qpop(a, i); a->q[0].d = k; a->qn = 0; } } a->need_key = 0; }
-    memcpy(a->q[a->qn].d, d, (size_t)n); a->q[a->qn].n = n; a->q[a->qn].key = key; a->qn++;
+    memcpy(a->q[a->qn].d, d, (size_t)n); a->q[a->qn].n = n; a->q[a->qn].key = key; a->q[a->qn].mark = a->mark_next; a->mark_next = 0; a->qn++;
 }
 
 void avilive_restart(avilive_t *a, long long now)
@@ -267,7 +270,7 @@ void avilive_tick(avilive_t *a, long long now)
                     if (i + 5 < r) chunk(a, 1, o + i, r - i); else r = -1;
                 } else chunk(a, 0, o, r);
             }
-            if (r > 0) { a->real++; done = 1; }
+            if (r > 0) { a->real++; done = 1; if (q->mark && a->mark_state == 1) { a->mark_state = 2; a->mark_end = a->end; } }
             else {
                 a->errors++; a->need_key = 1; a->want_key = 1; a->last_want = now;
                 if (a->errors < 20) a->log("live video: frame not usable: %s", o ? narrow_error(a->nr) : "no memory");
@@ -299,6 +302,7 @@ static long read_round(avilive_t *a, long off, unsigned char *buf, long n)
     if (at < a->end - RING + 65536) return done ? done : AVILIVE_GONE;
     if (at >= a->end) return done ? done : AVILIVE_WAIT;
     k = a->end - at < n ? (long)(a->end - at) : n; n = k; a->last = at;
+    if (a->mark_state == 2 && at + k >= a->mark_end) a->mark_state = 3;
     while (k > 0) { long o = (long)(at % RING), c = RING - o < k ? RING - o : k; memcpy(buf, a->ring + o, (size_t)c); buf += c; at += c; k -= c; }
     return done + n;
 }
@@ -315,6 +319,7 @@ long avilive_read(avilive_t *a, long off, unsigned char *buf, long n)
     k = (long)(a->end - off);
     if (k <= 0) return AVILIVE_WAIT;
     if (k > n) k = n;
+    if (a->mark_state == 2 && off + k >= a->mark_end) a->mark_state = 3;
     n = k;
     while (k > 0) { long o = off % RING, c = RING - o < k ? RING - o : k; memcpy(buf, a->ring + o, (size_t)c); buf += c; off += c; k -= c; }
     return n;

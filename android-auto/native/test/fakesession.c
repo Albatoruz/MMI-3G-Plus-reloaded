@@ -21,7 +21,7 @@ static void gone(void *c) { }
 int aa_usb_open(aa_transport_t *t, int wait_s) { double e = aa_uptime() + wait_s; while (aa_uptime() < e) { if (phone()) { t->close = gone; if (!access("wifi", 0)) aa_via_wifi = 1; return 0; } if (aa_nap(.05)) return -3; } return -3; }
 void aa_night(int on) { aa_log("fake: phone gets night %d", on); }
 void aa_driving(int on) { (void)on; }
-int aa_arrow_repeat = 1, aa_swipe_clicks = 3, aa_ud_style = 0, aa_arrow_ms = 80;
+int aa_arrow_repeat = 1, aa_swipe_clicks = 3, aa_ud_style = 0, aa_arrow_ms = 80, aa_proto_minor = 6, aa_nav_type = 1;
 int aa_usb_state(void) { return phone(); }
 int aa_link_init(aa_transport_t *t) { return 0; }
 void aa_link_free(void) { }

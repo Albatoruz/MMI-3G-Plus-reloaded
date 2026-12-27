@@ -12,10 +12,13 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/asoundlib.h>
+#include <pthread.h>
+#include <sched.h>
 #include "sndrate.h"
 #include "sndjit.h"
 #define FRAG 1024                        /* bytes: 11.6 ms at 44.1 kHz */
-#define FRAGS 10
+#define FRAGS 16                         /* 0.19 s in the output (was 0.12 s: about every second prompt ran dry once or more, logs 2026-12-25/26) */
+#define PRIO 17                          /* above Audi's and our busy picture work: the voice takes little time but must never wait long */
 static snd_pcm_t *h; static volatile sig_atomic_t quit; static int under; static long wrote;
 static void on_term(int s) { quit = 1; alarm(2); }          /* stuck in the driver: SIGALRM ends us */
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
@@ -44,6 +47,8 @@ int main(int c, char **v)
     }
     if (rate < 16000 || rate > 96000 || gain < 0 || gain > 400) return 2;
     signal(SIGTERM, on_term); signal(SIGHUP, on_term); signal(SIGPIPE, SIG_IGN);
+    {   struct sched_param sp; memset(&sp, 0, sizeof sp); sp.sched_priority = PRIO;
+        if (pthread_setschedparam(pthread_self(), SCHED_RR, &sp)) { printf("priority %d refused\n", PRIO); fflush(stdout); } }
     for (i = 0; (e = snd_pcm_open(&h, 0, dev, SND_PCM_OPEN_PLAYBACK | SND_PCM_OPEN_NONBLOCK)) < 0 && e == -EBUSY && i < 15 && !quit; i++) usleep(100000);
     if (e < 0) return say("output not free", e);
     snd_pcm_nonblock_mode(h, 0);

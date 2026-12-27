@@ -182,6 +182,7 @@ static void rec_put(const unsigned char *d, unsigned n)
 static void on_video(const unsigned char *d, size_t n)
 {
 #ifdef AA_SCREEN
+    if (aa_key_mark) { aa_key_mark = 0; if (live && chip) livefile_mark(); }      /* the key path log: follow this picture */
     if (live && (chip || !screen)) livefile_push(d, (int)n);
 #endif
     if (vfile && !screen) fwrite(d, 1, n, vfile);
@@ -501,10 +502,39 @@ static int own_command(char *out, size_t n)
     return 0;
 }
 
+#ifdef __QNX__
+/* The key path log: every 30 s how busy the MMI's processor was (procnto's idle thread) and what aa-hu used. */
+#include <devctl.h>
+#include <sys/procfs.h>
+static void load_probe(void)
+{
+    static double last; static unsigned long long idle0, own0; static int fd1 = -1, fds = -1;
+    double t = aa_uptime(); unsigned long long idle = 0, own = 0; procfs_status st; procfs_info pi; int ok = 1;
+    if (last && t - last < 30) return;
+    if (fd1 < 0) fd1 = open("/proc/1/as", O_RDONLY);
+    if (fds < 0) { char p[40]; snprintf(p, sizeof p, "/proc/%d/as", (int)getpid()); fds = open(p, O_RDONLY); }
+    memset(&st, 0, sizeof st); st.tid = 1;
+    if (fd1 < 0 || devctl(fd1, DCMD_PROC_TIDSTATUS, &st, sizeof st, 0) != EOK) ok = 0; else idle = st.sutime;
+    memset(&pi, 0, sizeof pi);
+    if (fds < 0 || devctl(fds, DCMD_PROC_INFO, &pi, sizeof pi, 0) != EOK) ok = 0; else own = pi.utime + pi.stime;
+    if (ok && last) {
+        double dt = (t - last) * 1e9, busy = 100 - 100 * (double)(idle - idle0) / dt;
+        aa_log("load: the MMI's processor busy %.0f%%, aa-hu %.0f%% (last %.0f s)", busy < 0 ? 0 : busy, 100 * (double)(own - own0) / dt, t - last);
+    }
+    idle0 = idle; own0 = own; last = t;
+}
+#else
+static void load_probe(void) { }
+#endif
+
 static int poll_cmd(char *out, size_t n)
 {
     if (sig_quit) { sig_quit = 0; quit_seen = 1; snprintf(out, n, "quit"); aa_log("stop signal: ending the normal way"); return 1; }
     if (park_at && aa_uptime() >= park_at) { park_at = 0; aa_driving(0); }
+    load_probe();
+#ifdef AA_SCREEN
+    {   double fi, fr; int r = live ? livefile_mark_times(&fi, &fr) : 0; if (r) aa_path_film(r, fi, fr); }
+#endif
 #ifdef AA_SCREEN
     if (chip || chip_stalled()) {
         int ev, m = LM_HMI;
@@ -571,6 +601,7 @@ static int poll_cmd(char *out, size_t n)
                 if (m && out[m - 1] == '\r') out[m - 1] = 0;
                 memmove(cl[i].buf, nl + 1, cl[i].n - k - 1); cl[i].n -= k + 1;
                 from = i;
+                aa_path_stamp(out);                  /* App connect's key path stamps off, first of all */
                 if (own_command(out, n)) continue;
 #ifdef AA_SCREEN
                 if (screen && strcmp(out, "pause")) fbs_burst();
@@ -690,6 +721,13 @@ int main(int argc, char **argv)
             e = strrchr(settings, '/'); if (!e) e = strrchr(settings, '\\');
             snprintf(f, sizeof f, "%.*saa-arrow-held", e ? (int)(e - settings + 1) : 0, settings);
             if ((g = fopen(f, "r")) != 0) { fclose(g); aa_arrow_repeat = 0; }      /* a test: a held arrow held down on the phone instead of repeated */
+            snprintf(f, sizeof f, "%.*saa-proto-1.1", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { fclose(g); aa_proto_minor = 1; aa_log("asking the phone for Android Auto 1.1 (file aa-proto-1.1): no current road"); }
+            snprintf(f, sizeof f, "%.*saa-proto", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { int v = 0; if (fscanf(g, "%d", &v) == 1 && v >= 1 && v <= 7) aa_proto_minor = v; fclose(g); }
+            snprintf(f, sizeof f, "%.*saa-nav-type", e ? (int)(e - settings + 1) : 0, settings);
+            if ((g = fopen(f, "r")) != 0) { int v = 0; if (fscanf(g, "%d", &v) == 1 && (v == 1 || v == 2)) aa_nav_type = v; fclose(g); }
+            aa_log("navigation: asking for Android Auto 1.%d, cluster service type %d (%s)", aa_proto_minor, aa_nav_type, aa_nav_type == 2 ? "enum" : "image");
             snprintf(f, sizeof f, "%.*saa-arrow-ud", e ? (int)(e - settings + 1) : 0, settings);
             if ((g = fopen(f, "r")) != 0) { char w[16] = ""; if (fscanf(g, "%15s", w) == 1) aa_ud_style = !strcmp(w, "downs") ? 2 : !strcmp(w, "held") ? 1 : 0; fclose(g); aa_log("held up/down: %s (file aa-arrow-ud)", aa_ud_style == 2 ? "repeated downs" : aa_ud_style == 1 ? "held down" : "taps"); }
             snprintf(f, sizeof f, "%.*saa-arrow-ms", e ? (int)(e - settings + 1) : 0, settings);

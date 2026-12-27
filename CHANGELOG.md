@@ -4,6 +4,31 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## 2026-12-28, v0.5.6 Beta: small fixes and a detailed log
+**New**
+- Media > Source: the "Android Auto" row has its own icon (a phone with a navigation arrow, drawn by us), instead of Audi's Jukebox icon.
+  The install puts three small pictures into Audi's media picture folder; the undo card takes them out again (car)
+- The key lights follow Android Auto: the key of the phone's app in front is lit, and Audi's own light comes back when you leave
+  Android Auto (car)
+- A detailed log for slow buttons: for every key the time each step takes (Audi's menu software, App connect, our program, the
+  phone, the picture back, the video chip's film), a summary every minute and how busy the MMI's processor is every 30 s. Nothing to
+  switch on; it is in the normal log file (PC; the lines are explained in TESTERS.md)
+
+**Fixed**
+- The touchpad no longer goes dark inside Android Auto while no app key is lit (car)
+- Waze / Maps voice: cleaner (the 16 kHz voice is now converted to the car's 44.1 kHz with a proper filter; the old straight-line
+  method left a harsh mirror tone only 9 dB below the voice) and steadier (the voice player runs at a higher priority and has 0.19 s
+  instead of 0.12 s in the car's output: about every second prompt ran dry once or more, a crackle or a broken word). The music is
+  turned down by Audi's sound system as before (car, still to be confirmed over more drives)
+- Waze / Maps voice: the music stays down between the parts of one announcement (they come up to about 1.5 s apart; the music came
+  up in between). It comes back about 2 s after the last part was heard (car, still to be confirmed)
+- A held touchpad arrow no longer keeps going when the release of the touch before it was lost (car, not seen again so far)
+- Wireless: when the first accept fails, our own second try waits 5 s (the phone usually knocks again by itself) (car)
+- The instrument cluster's street line: when Android Auto's guidance ends, Audi's own street name comes back at once (car)
+
+**Known:** the street line in the cluster shows Audi's own street name while Android Auto guides: in our tests Google Maps and Waze
+sent only the next street, not the one the car is on. We are still looking at other ways (car)
+
 ## 2026-12-26, v0.5.5 Beta: buttons and the touchpad
 **New**
 - Buttons as in the mmi3g-endgame project: BACK = back (held 1 s closes Android Auto), upper left = app menu, upper right = assistant,

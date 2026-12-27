@@ -13,7 +13,9 @@
 #include "sound.h"
 #define RING (12 * 32000)               /* 12 s: the wait for the connection, and a prompt sent faster than it is spoken */
 #define ASK_S 4.0                       /* no connection for this long: this piece stays silent */
-#define LINGER_S 0.7                    /* the next piece often follows at once: keep the connection */
+#define LINGER_S 1.8                    /* after the voice was heard: the next part of one announcement follows within about 1.5 s
+                                         * (Waze, car 2026-12-25: the music came up in between): keep the connection, the music stays down */
+#define TAIL_S 0.55                     /* the player's reserve (0.35 s) and the car's output (0.19 s): heard this much after it got the sound */
 #define HANG_S 6.0                      /* the player takes nothing for this long: it hangs */
 static const char *const *prog;
 static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
@@ -21,7 +23,7 @@ static unsigned char ring[RING]; static size_t rd, fill, lost;
 static int holding;                     /* our player has the output. Only then we ask: with the connection up, one of Audi's programs takes it (2026-12-23) */
 static int want, granted, talking, refused, running, abortp;     /* want: we need the connection */
 static double asked, quiet, busy_since; static proc_t *pl;
-static unsigned long played; static int next;
+static unsigned long played; static int next; static double play0;       /* play0: when this piece's first sound went to the player */
 
 void snd_setup(const char *const *player) { prog = player; }
 
@@ -58,13 +60,13 @@ static int piece(void)                  /* one connection: ask, play, give back.
         } else if (fill) {
             size_t k = fill < sizeof b ? fill : sizeof b, a = RING - rd < k ? RING - rd : k;
             memcpy(b, ring + rd, a); memcpy(b + a, ring, k - a); rd = (rd + k) % RING; fill -= k; n = k; quiet = t;
-        } else if (!talking && t - quiet > LINGER_S) stop = 1;
+        } else if (!talking && t - (play0 && play0 + played / 32000.0 + TAIL_S > quiet ? play0 + played / 32000.0 + TAIL_S : quiet) > LINGER_S) stop = 1;
         else if (t - quiet > 15) stop = 1;               /* "start" without sound or without an end */
         if (stop == 2 || dead) { drop(); }
         if (stop || dead) { if (dead) refused = 1; pthread_mutex_unlock(&mx); break; }
         pthread_mutex_unlock(&mx);
         if (n) {
-            int e; busy_since = aa_uptime(); e = proc_write(p, b, n); busy_since = 0;
+            int e; if (!play0) play0 = aa_uptime(); busy_since = aa_uptime(); e = proc_write(p, b, n); busy_since = 0;
             if (e) { aa_log("sound: player gone"); dead = 1; } else played += n;
         } else NAP(15);
     }
@@ -79,7 +81,7 @@ static int piece(void)                  /* one connection: ask, play, give back.
     }
     pthread_mutex_lock(&mx);
     if (started) aa_log("sound: %.1f s given to the car%s", played / 32000.0, lost ? ", some was lost" : "");
-    want = granted = abortp = holding = 0; pl = 0; played = 0; lost = 0; running = 0; busy_since = 0;
+    want = granted = abortp = holding = 0; pl = 0; played = 0; play0 = 0; lost = 0; running = 0; busy_since = 0;
     if (!refused && fill) { running = 1; next = 1; }                      /* a new piece came in the last moment */
     again = running;
     pthread_mutex_unlock(&mx);

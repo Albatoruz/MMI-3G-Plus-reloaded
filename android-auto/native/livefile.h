@@ -11,4 +11,8 @@ void livefile_resync(void);       /* the same session goes on in a new film (the
 int livefile_ready(void);         /* 1 = the file is there and this session's picture format is known */
 int livefile_want_key(void);
 void livefile_stop(void);
+/* the key path log: follow the next pushed picture; times (ms after the push) into the film and read by Audi's player.
+ * livefile_mark_times: 0 nothing to tell, 1 done (in_ms, rd_ms), 2 lost (not read within 3 s; in_ms -1 if never in the film) */
+void livefile_mark(void);
+int livefile_mark_times(double *in_ms, double *rd_ms);
 #endif

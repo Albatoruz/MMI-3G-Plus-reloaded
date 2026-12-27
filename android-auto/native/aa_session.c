@@ -2,6 +2,8 @@
  * Same behaviour and log lines as aa-carplay/pc/hu.py (proven against a real phone). */
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#include <time.h>
 #include "aa.h"
 
 enum { M_VER_REQ = 1, M_VER_RESP = 2, M_SSL = 3, M_AUTH = 4, M_SD_REQ = 5, M_SD_RESP = 6,
@@ -28,6 +30,12 @@ static unsigned long mic_sent;
 
 static int send_pb(int ch, int id, const pb_t *p) { return aa_send(ch, id, p->b, p->n, 0); }
 
+const char *aa_cluster_file = "/mnt/efs-persist/mmi3gplus/aa-cluster-video";
+const char *aa_cluster_save = "/fs/tmpfs/aa/cluster.h264";
+static int cluster_on;                  /* this session: the cluster's map video offered to the phone */
+static unsigned long cl_frames, cl_bytes, cl_saved;
+static double cl_t0;
+
 static void sd_response(void)
 {
     pb_t sd, ch, sub, cfg, item, ins, ui;
@@ -51,7 +59,21 @@ static void sd_response(void)
     /* input: rotary + DPAD + media keys, no touch screen */
     pb_init(&ch); pb_init(&sub);
     for (i = 0; i < sizeof keys / sizeof keys[0]; ++i) pb_u(&sub, 1, keys[i]);
+    {   FILE *cf = fopen(aa_cluster_file, "r"); cluster_on = cf != 0; if (cf) fclose(cf); }
+    if (cluster_on) pb_u(&sub, 5, 0);                 /* this input is the main screen's (display 0) */
     pb_u(&ch, 1, CH_INPUT); pb_msg(&ch, 4, &sub); pb_msg(&sd, 1, &ch);
+    if (cluster_on) {
+        /* the cluster's map: a second video sink, display 1 of type 1 (cluster), 800x480 30 fps, and its input (display 1) */
+        pb_init(&ch); pb_init(&sub); pb_init(&cfg);
+        pb_u(&cfg, 1, 1); pb_u(&cfg, 2, 2); pb_u(&cfg, 3, 0); pb_u(&cfg, 4, 0); pb_u(&cfg, 5, 160);
+        pb_u(&sub, 1, 3); pb_msg(&sub, 4, &cfg); pb_u(&sub, 5, 1); pb_u(&sub, 6, 1); pb_u(&sub, 7, 1);
+        pb_u(&ch, 1, CH_CLUSTER); pb_msg(&ch, 3, &sub); pb_msg(&sd, 1, &ch);
+        pb_init(&ch); pb_init(&sub);
+        pb_u(&sub, 1, 23); pb_u(&sub, 1, 65536); pb_u(&sub, 5, 1);
+        pb_u(&ch, 1, CH_CINPUT); pb_msg(&ch, 4, &sub); pb_msg(&sd, 1, &ch);
+        cl_frames = cl_bytes = cl_saved = 0; cl_t0 = 0;
+        aa_log("cluster: the cluster's map video offered to the phone (display 1, 800x480)");
+    }
     /* audio over USB: speech (prompts, assistant voice) + system sounds, 16 kHz mono PCM.
      * The phone refuses a head unit without them (2026-12-22). Music stays on Bluetooth. */
     for (i = 0; i < 2; ++i) {
@@ -63,7 +85,7 @@ static void sd_response(void)
     /* navigation status: turn, road and distance for Audi's cluster. 500 ms at most, the image variant (100x100, 16 bit)
      * as Google's desktop head unit offers it; we use only the text and numbers. */
     pb_init(&ch); pb_init(&sub); pb_init(&cfg);
-    pb_u(&sub, 1, 500); pb_u(&sub, 2, 1);
+    pb_u(&sub, 1, 500); pb_u(&sub, 2, (unsigned)aa_nav_type);     /* 1 = image (as Google's desktop head unit), 2 = enum: file aa-nav-type */
     pb_u(&cfg, 1, 100); pb_u(&cfg, 2, 100); pb_u(&cfg, 3, 16); pb_msg(&sub, 3, &cfg);
     pb_u(&ch, 1, CH_NAV); pb_msg(&ch, 8, &sub); pb_msg(&sd, 1, &ch);
     /* microphone descriptor (requests refused in this first native version) */
@@ -158,16 +180,72 @@ static void send_rotary(int delta)
 static double key_at, win_at;
 static size_t win_max, key_base;
 static char key_what[16];
+
+/* The key path log (docs/NEXT-SESSION.md, issue 2): App connect adds " ~w<Audi's event time> e<its hook> q<queued> @<written>"
+ * (wall clock, ms) to a key's line; we strip it and time each step: Audi -> App connect's hook -> its queue -> its socket -> us ->
+ * the phone -> the changed picture -> into our film -> read by Audi's player. One "path" line per key, a summary every minute. */
+int aa_key_mark;                                     /* main: follow the next picture into the film (it is the changed one) */
+static int st_have; static double st_audi, st_hook, st_queue, st_wire, st_rx;
+static double ph_audi, ph_hook, ph_queue, ph_wire, ph_ours;   /* of the key being measured */
+#define PN 7
+static const char *pnames[PN] = { "Audi", "App connect", "its queue", "to us", "ours", "phone", "film + Audi's player" };
+static double pv[PN][64]; static int pc[PN]; static double psum_at;
+static double wall_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return t.tv_sec * 1000.0 + t.tv_nsec / 1e6; }
+static void padd(int i, double v) { if (v >= 0 && v < 60000) { pv[i][pc[i] % 64] = v; pc[i]++; } }
+static int dcmp(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+static void psummary(void)
+{
+    char s[700]; int i, n = 0, m; double v[64];
+    if (aa_uptime() - psum_at < 60) return;
+    psum_at = aa_uptime();
+    n = snprintf(s, sizeof s, "path summary (middle of the last up to 64 keys):");
+    for (i = 0; i < PN; i++) {
+        m = pc[i] < 64 ? pc[i] : 64; if (!m) continue;
+        memcpy(v, pv[i], sizeof(double) * (size_t)m); qsort(v, (size_t)m, sizeof(double), dcmp);
+        n += snprintf(s + n, sizeof s - (size_t)n, " %s %.0f ms (%d)%s", pnames[i], v[m / 2], m, i < PN - 1 ? "," : "");
+        if (n >= (int)sizeof s) break;
+    }
+    aa_log("%s", s);
+}
+void aa_path_stamp(char *c)
+{
+    char *t = strstr(c, " ~w"); double w = 0, e = 0, q = 0, a = 0, rx;
+    if (!t) return;
+    rx = wall_ms();
+    sscanf(t, " ~w%lf e%lf q%lf @%lf", &w, &e, &q, &a); *t = 0;
+    st_have = 1; st_rx = aa_uptime();
+    st_audi = w > 0 && e >= w && e - w < 60000 ? e - w : -1;         /* Audi's event time on the same clock? else unknown */
+    st_hook = q - e; st_queue = a > 0 ? a - q : -1; st_wire = rx - (a > 0 ? a : q);
+}
 static void key_sent(const char *what)
 {
-    if (key_at) return;                              /* one measurement at a time */
+    if (key_at) { st_have = 0; return; }             /* one measurement at a time */
     key_at = aa_uptime(); key_base = win_max; snprintf(key_what, sizeof key_what, "%s", what);
+    if (st_have) { ph_audi = st_audi; ph_hook = st_hook; ph_queue = st_queue; ph_wire = st_wire; ph_ours = (key_at - st_rx) * 1000; }
+    else ph_audi = ph_hook = ph_queue = ph_wire = ph_ours = -1;
+    st_have = 0;
+}
+static char film_what[16];
+void aa_path_film(int r, double in_ms, double rd_ms)
+{
+    if (r == 1) { aa_log("path %s: into our film after %.0f ms, read by Audi's player after %.0f ms", film_what, in_ms, rd_ms); padd(6, rd_ms); }
+    else if (r == 2) aa_log("path %s: %s", film_what, in_ms < 0 ? "the picture never reached our film (dropped or jumped over)"
+                                                                 : "into our film, but not read by Audi's player within 3 s");
 }
 static void key_picture(size_t n)
 {
     double t = aa_uptime();
     if (key_at) {
-        if (n > 2 * key_base + 300) { aa_log("button %s: the picture changed after %.0f ms (%u bytes, before it up to %u)", key_what, (t - key_at) * 1000, (unsigned)n, (unsigned)key_base); key_at = 0; }
+        if (n > 2 * key_base + 300) {
+            if (ph_hook >= 0) {
+                aa_log("path %s: Audi %s, App connect %.0f ms, its queue %.0f ms, to us %.0f ms, ours %.0f ms, phone %.0f ms", key_what,
+                       ph_audi < 0 ? "?" : (snprintf(film_what, sizeof film_what, "%.0f ms", ph_audi), film_what), ph_hook, ph_queue, ph_wire, ph_ours,
+                       (t - key_at) * 1000);
+                padd(0, ph_audi); padd(1, ph_hook); padd(2, ph_queue); padd(3, ph_wire); padd(4, ph_ours);
+            }
+            padd(5, (t - key_at) * 1000); psummary();
+            snprintf(film_what, sizeof film_what, "%s", key_what); aa_key_mark = 1;
+            aa_log("button %s: the picture changed after %.0f ms (%u bytes, before it up to %u)", key_what, (t - key_at) * 1000, (unsigned)n, (unsigned)key_base); key_at = 0; }
         else if (t - key_at > 2) { aa_log("button %s: no clearly bigger picture within 2 s (before it up to %u bytes)", key_what, (unsigned)key_base); key_at = 0; }
     }
     if (t - win_at > 0.3) { win_at = t; win_max = n; } else if (n > win_max) win_max = n;
@@ -238,7 +316,7 @@ static int hold_key, hold_down;
 static double hold_next, hold_stop;
 int aa_ud_style = 0, aa_arrow_ms = 80;
 static int hold_downs;
-static void hold_release(void) { if (hold_down) { send_key_state(hold_key, 0); hold_down = 0; } hold_key = 0; hold_downs = 0; }
+static void hold_release(void) { if (hold_down) { send_key_state(hold_key, 0); hold_down = 0; } if (hold_key) aa_log("held arrow: let go"); hold_key = 0; hold_downs = 0; }
 /* Held up/down (car 2026-12-26: in Waze's free view they stopped after a second as taps, left/right did not): file aa-arrow-ud =
  * "taps" (default, as left/right), "downs" (one key down, then repeated downs marked as a long press, the key up at the end: as a
  * real keyboard repeats) or "held" (one down, one up at the end). aa-arrow-ms = the repeat interval (default 80). */
@@ -249,7 +327,7 @@ static void hold(const char *c)
     hold_release();
     for (i = 0; i < sizeof k / sizeof k[0]; i++)
         if (!strcmp(c + 5, k[i].name)) {
-            hold_key = k[i].key; hold_stop = t + 30; key_sent(k[i].name); hold_downs = 0;
+            hold_key = k[i].key; hold_stop = t + 15; key_sent(k[i].name); hold_downs = 0;
             if (aa_arrow_repeat && i < 2 && aa_ud_style == 2) { send_key_state(hold_key, 1); hold_down = 1; hold_downs = 1; hold_next = t + 0.25; aa_log("input %s (held: repeated downs)", k[i].name); }
             else if (aa_arrow_repeat && i < 2 && aa_ud_style == 1) { send_key_state(hold_key, 1); hold_down = 1; aa_log("input %s (held down)", k[i].name); }
             else if (aa_arrow_repeat) { send_key(hold_key); hold_next = t + 0.25; aa_log("input %s (held: repeats)", k[i].name); }
@@ -261,7 +339,7 @@ static void hold_tick(void)
     double t;
     if (!hold_key) return;
     t = aa_uptime();
-    if (t >= hold_stop) { hold_release(); aa_log("held arrow: no end after 30 s, let go"); return; }
+    if (t >= hold_stop) { hold_release(); aa_log("held arrow: no end after 15 s, let go"); return; }
     if (hold_downs && t >= hold_next) { send_key_long(hold_key, 1, 1); hold_next = t + aa_arrow_ms / 1000.0; return; }
     if (aa_arrow_repeat && !hold_down && t >= hold_next) { send_key(hold_key); hold_next = t + aa_arrow_ms / 1000.0; }
 }
@@ -293,6 +371,7 @@ static void swipe(const char *c)
     key_sent(axis == 'y' ? (dir == 0 ? "swipe down" : "swipe up") : (dir == 0 ? "swipe right" : "swipe left"));
     aa_log("swipe %c %s, %d clicks -> %d steps", axis, axis == 'y' ? (dir == 0 ? "down" : "up") : (dir == 0 ? "right" : "left"), clicks, steps);
 }
+
 
 /* returns 1 when the user asked to quit */
 static int command(const char *c)
@@ -332,18 +411,23 @@ static void av(const aa_msg_t *m)
         send_pb(m->ch, AV_SETUP_RESP, &r);
         aa_log("ch %d setup answered", m->ch);
         if (m->ch == CH_VIDEO) { focus(aa_hidden ? 2 : 1); aa_log("video focus: %s", aa_hidden ? "hidden, no pictures" : "projected"); }
+        if (m->ch == CH_CLUSTER) { pb_t p; pb_init(&p); pb_u(&p, 1, 1); pb_u(&p, 2, 0); send_pb(CH_CLUSTER, AV_FOCUS_IND, &p); aa_log("cluster: video focus given"); }
         break;
     case AV_START:
         sess_id[m->ch] = pb_get_u(m->body, m->n, 1, &v) ? (unsigned)v : 0;
         aa_log("ch %d start, session %u", m->ch, sess_id[m->ch]);
-        if (m->ch != CH_VIDEO && S->audio_state) S->audio_state(m->ch, 1);
+        if (m->ch != CH_VIDEO && m->ch != CH_CLUSTER && S->audio_state) S->audio_state(m->ch, 1);
         break;
     case AV_STOP:
         aa_log("ch %d stop", m->ch);
-        if (m->ch != CH_VIDEO && S->audio_state) S->audio_state(m->ch, 0);
+        if (m->ch != CH_VIDEO && m->ch != CH_CLUSTER && S->audio_state) S->audio_state(m->ch, 0);
         break;
     case AV_FOCUS_REQ:
         v = 1; pb_get_u(m->body, m->n, 2, &v);
+        if (m->ch == CH_CLUSTER) {               /* the cluster's map: always projected (it has no screen of Audi's to give back) */
+            pb_t p; pb_init(&p); pb_u(&p, 1, 1); pb_u(&p, 2, 0); send_pb(CH_CLUSTER, AV_FOCUS_IND, &p);
+            aa_log("cluster: video focus request mode %u, answered projected", (unsigned)v); break;
+        }
         focus(v == 2 || aa_hidden ? 2 : 1);
         aa_log("video focus request mode %u", (unsigned)v);
         if (v == 2 && !aa_hidden && aa_exit) aa_exit();      /* the exit button in Android Auto: back to the car's menu */
@@ -358,6 +442,16 @@ static void av(const aa_msg_t *m)
                                           vbytes * 8 / 1000.0 / (aa_uptime() - t0 > 1 ? aa_uptime() - t0 : 1));
             key_picture(n);
             if (S->video) S->video(d, n);
+        } else if (m->ch == CH_CLUSTER) {
+            ++cl_frames; cl_bytes += (unsigned long)n;
+            if (cl_frames == 1) cl_t0 = aa_uptime();
+            if (cl_frames <= 3) aa_log("cluster: picture %lu, %u bytes", cl_frames, (unsigned)n);
+            if (cl_frames % 300 == 0) aa_log("cluster: %lu pictures, %.1f KB, %.1f a second", cl_frames, cl_bytes / 1024.0,
+                                             cl_frames / (aa_uptime() - cl_t0 > 1 ? aa_uptime() - cl_t0 : 1));
+            if (cl_saved < 3u * 1024 * 1024) {                /* the first 3 MB, for a check on the laptop */
+                FILE *f = fopen(aa_cluster_save, "ab");
+                if (f) { fwrite(d, 1, n, f); fclose(f); cl_saved += (unsigned long)n; }
+            }
         } else if (S->audio) S->audio(m->ch, d, n);
         pb_u(&r, 1, sess_id[m->ch]); pb_u(&r, 2, 1);
         send_pb(m->ch, AV_ACK, &r);
@@ -409,7 +503,9 @@ static int maneuver_of(int ev, int side)
     }
     return 0;
 }
-static char nav_last[200];             /* the phone repeats itself: only changes go on */
+static char nav_last[200], road_last[140];   /* the phone repeats itself: only changes go on */
+int aa_proto_minor = 6;                /* the version we ask for: 1.6; the file aa-proto with a number (1-7), or aa-proto-1.1 (main.c) */
+int aa_nav_type = 1;                   /* the cluster service's type: 1 image, 2 enum (file aa-nav-type) - which one makes the phone send the current road */
 static void nav_message(const aa_msg_t *m)
 {
     char line[200], road[128] = "";
@@ -429,14 +525,35 @@ static void nav_message(const aa_msg_t *m)
         pb_get_u(m->body, m->n, 1, &a); pb_get_u(m->body, m->n, 2, &b);
         snprintf(line, sizeof line, "nav dist %u %u", (unsigned)a, (unsigned)b); break;
     case 0x8006:                        /* state (1.6+): step 1 { maneuver 1 { type 1, exit 2, angle 3 }, road 2 { name 1 } } */
+        {   static unsigned dumps, lastn;
+            if (dumps < 12 && (dumps < 3 || m->n != lastn)) {
+                char hx[3 * 96 + 1]; size_t i;
+                for (i = 0; i < m->n && i < 96; i++) sprintf(hx + 3 * i, " %02x", m->body[i]);
+                hx[3 * i] = 0; aa_log("nav state bytes (%u):%s", (unsigned)m->n, hx); dumps++; lastn = (unsigned)m->n; } }
         if (!pb_get_b(m->body, m->n, 1, &f, &fn)) return;
         if (pb_get_b(f, fn, 1, &g, &gn)) { pb_get_u(g, gn, 1, &a); pb_get_u(g, gn, 2, &b); pb_get_u(g, gn, 3, &c); }
         if (pb_get_b(f, fn, 2, &g, &gn) && pb_get_b(g, gn, 1, &g, &gn)) road_of(g, gn, road, sizeof road);
         snprintf(line, sizeof line, "nav turn %u %u %u %s", (unsigned)a, (unsigned)b, (unsigned)c, road); break;
     case 0x8007:                        /* position (1.6+): step distance 1 { distance 1 { metres 1 }, seconds 2 } */
+        {   static unsigned dumps, lastn;   /* raw bytes, to find the current road: the first 6 and each new length, 30 at most */
+            if (dumps < 30 && (dumps < 6 || m->n != lastn)) {
+                char hx[3 * 96 + 1]; size_t i;
+                for (i = 0; i < m->n && i < 96; i++) sprintf(hx + 3 * i, " %02x", m->body[i]);
+                hx[3 * i] = 0; aa_log("nav position bytes (%u):%s", (unsigned)m->n, hx); dumps++; lastn = (unsigned)m->n; } }
         if (!pb_get_b(m->body, m->n, 1, &f, &fn)) return;
         if (pb_get_b(f, fn, 1, &g, &gn)) pb_get_u(g, gn, 1, &a);
         pb_get_u(f, fn, 2, &b);
+        {   const unsigned char *h; size_t hn; char cur[128] = "", rl[140];      /* current road 3 { name 1 } */
+            if (pb_get_b(m->body, m->n, 3, &g, &gn)) { if (pb_get_b(g, gn, 1, &h, &hn)) road_of(h, hn, cur, sizeof cur); }
+            snprintf(rl, sizeof rl, "nav road %s", cur);
+            if (cur[0] && strcmp(rl, road_last)) { snprintf(road_last, sizeof road_last, "%s", rl); aa_log("%s", rl); S->nav(rl); } }
+        {   const unsigned char *h, *k; size_t hn, kn; uint64_t dm = 0, ds = 0; char dl[64];   /* destination 2 { distance 1 { metres 1 }, eta text 2, seconds 3 } */
+            static char dest_last[64];
+            if (pb_get_b(m->body, m->n, 2, &h, &hn)) {
+                if (pb_get_b(h, hn, 1, &k, &kn)) pb_get_u(k, kn, 1, &dm);
+                pb_get_u(h, hn, 3, &ds);
+                snprintf(dl, sizeof dl, "nav dest %lu %lu", (unsigned long)dm, (unsigned long)ds);
+                if (strcmp(dl, dest_last)) { snprintf(dest_last, sizeof dest_last, "%s", dl); S->nav(dl); } } }
         snprintf(line, sizeof line, "nav dist %u %u", (unsigned)a, (unsigned)b); break;
     default:
         aa_log("nav: message 0x%04x (%u bytes) not used", m->id, (unsigned)m->n); return;
@@ -452,7 +569,7 @@ static int handle(const aa_msg_t *m)
 {
     pb_t r; uint64_t v;
     pb_init(&r);
-    if (!((m->id == AV_MEDIA || m->id == AV_MEDIA_TS) && m->ch >= CH_VIDEO && m->ch <= CH_SYSTEM))
+    if (!((m->id == AV_MEDIA || m->id == AV_MEDIA_TS) && ((m->ch >= CH_VIDEO && m->ch <= CH_SYSTEM) || m->ch == CH_CLUSTER)))
         aa_log("rx ch=%d fl=0x%02x msg=0x%04x len=%u", m->ch, m->flags, m->id, (unsigned)m->n);
     if ((m->flags & F_CONTROL) && m->id == M_CH_OPEN_REQ) {
         pb_u(&r, 1, 0);
@@ -489,6 +606,9 @@ static int handle(const aa_msg_t *m)
         return 0;
     }
     if (m->ch == CH_NAV && !(m->flags & F_CONTROL)) { nav_message(m); return 0; }
+    if (m->ch == CH_CINPUT && m->id == INPUT_BINDING_REQ) {
+        pb_u(&r, 1, 0); send_pb(CH_CINPUT, INPUT_BINDING_RESP, &r); aa_log("cluster: input binding accepted"); return 0;
+    }
     if (m->ch == CH_INPUT && m->id == INPUT_BINDING_REQ) {
         pb_u(&r, 1, 0); send_pb(CH_INPUT, INPUT_BINDING_RESP, &r); aa_log("input binding accepted"); return 0;
     }
@@ -513,7 +633,7 @@ static int handle(const aa_msg_t *m)
         return 0;
     }
     if (m->ch == CH_MIC && m->id == AV_ACK) { if (mic_unacked > 0) --mic_unacked; return 0; }
-    if (m->ch >= CH_VIDEO && m->ch <= CH_SYSTEM) av(m);
+    if ((m->ch >= CH_VIDEO && m->ch <= CH_SYSTEM) || m->ch == CH_CLUSTER) av(m);
     return 0;
 }
 
@@ -552,13 +672,14 @@ static void pump_mic(void)
 
 int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char *buf, size_t n))
 {
-    unsigned char vb[4] = {0, 1, 0, 1};
+    unsigned char vb[4] = {0, 1, 0, 6};   /* 1.6: the phone also sends the road the car is on (0x8007 field 3), for Audi's cluster */
     aa_msg_t m;
     int r, quit = 0;
     double last;
-    O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0; drive_running = 0; nav_last[0] = 0; key_at = win_at = 0; win_max = 0; hold_key = hold_down = 0; pace_left = 0; pace_next = 0;
+    O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0; drive_running = 0; nav_last[0] = 0; road_last[0] = 0; key_at = win_at = 0; win_max = 0; hold_key = hold_down = 0; pace_left = 0; pace_next = 0;
     memset(sess_id, 0, sizeof sess_id);
     /* 1. version */
+    vb[3] = (unsigned char)aa_proto_minor;
     if (aa_send(CH_CONTROL, M_VER_REQ, vb, 4, 0)) { aa_log("send version failed"); return -1; }
     r = aa_recv(&m, 5000);
     if (r != 1 || m.id != M_VER_RESP || m.n < 6) { aa_log("no VERSION_RESPONSE (%d)", r); return -1; }
@@ -574,7 +695,7 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char
     last = ping_at = aa_uptime(); ping_seen = 0;
     while (!ended) {
         char c[64];
-        while (poll_cmd && poll_cmd(c, sizeof c)) if (command(c)) quit = 1;
+        while (poll_cmd && poll_cmd(c, sizeof c)) { aa_path_stamp(c); if (command(c)) quit = 1; }
         hold_tick(); pace_tick();
         pump_mic();
         r = aa_recv(&m, 20);

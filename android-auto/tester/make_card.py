@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 H = os.path.dirname(os.path.abspath(__file__)); TOP = os.path.dirname(H); JAVA_DIR = os.path.join(TOP, "java")
 OURS = "org/mmi3gplus/"; BUNDLE = 90
 # Software we have really looked at. key = SHA-256 of lsd.jxe, start = cksum of lsd.sh, menu = cksum of lsd.jxe
-KNOWN = {"b53b562f17a783b3065c71119e81e25cce1a8e0b47b67e8395e972ff59beefe5": dict(name="HN+R K0942", start="3702683410 3682", menu="518341705 28149423", classes=13)}
+KNOWN = {"b53b562f17a783b3065c71119e81e25cce1a8e0b47b67e8395e972ff59beefe5": dict(name="HN+R K0942", start="3702683410 3682", menu="518341705 28149423", classes=15)}
 
 def stop(msg): print("\nSTOPPED:", msg); sys.exit(1)
 def step(msg): print("\n==", msg, flush=True)
@@ -286,7 +286,7 @@ def main():
         sha = hashlib.sha256(rd(jxe)).hexdigest(); info = KNOWN.get(sha)
         if info: print("  known software:", info["name"])
         else:
-            info = dict(name="another software version, menu " + sha[:12], start=cksum(rd(lsdsh)), menu=cksum(rd(jxe)), classes=13)
+            info = dict(name="another software version, menu " + sha[:12], start=cksum(rd(lsdsh)), menu=cksum(rd(jxe)), classes=15)
             print("\n  *** THIS SOFTWARE VERSION HAS NEVER BEEN TRIED IN A CAR. It may not work, and the menu may stay black.\n  *** Install it only if you are 100 % sure that you can recover your MMI yourself.\n  menu SHA-256", sha)
         if cksum(rd(lsdsh)) != info["start"]: stop("the update's start file is not the expected one")
         t = rd(lsdsh).decode("latin-1").replace("\r\n", "\n")
@@ -301,6 +301,10 @@ def main():
         put = {"STOCK": info["start"], "MENU": info["menu"], "TRAINNAME": info["name"]}
         pay = dict(prog, **{"program/aa-start.sh": start, "flash/bin/aa-start.sh": start, "flash/mmi3gplus.jar": rd(jar), "flash/bundles.properties": blist, "wrapper.sh": script("wrapper.sh", put)})
         for i in "123": pay["flash/appconnect/icon-%s.png" % i] = rd(os.path.join(icons, "icon-%s.png" % i))
+        # Media > Source: our own icon, after Audi's last media picture (28214); AppConnect.SOURCE_ICONS uses these numbers
+        srcicons = os.path.join(tmp, "source-icon"); os.makedirs(srcicons)
+        run([sys.executable, os.path.join(JAVA_DIR, "make_source_icon.py"), srcicons], "the source icon could not be drawn (is Pillow installed?)")
+        for i, n in zip("123", ("28215", "28216", "28217")): pay["images/HMIMediaD4/%s.png" % n] = rd(os.path.join(srcicons, "icon-%s.png" % i))
         put["COUNT"] = str(len(pay))
         card(os.path.join(a.out, "install-card"), "install.sh", put, pay, show, ("ok", "already", "off", "failed", "stopped"))
         card(os.path.join(a.out, "undo-card"), "undo.sh", put, {}, show, ("undone", "failed"))
