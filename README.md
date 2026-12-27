@@ -104,6 +104,11 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 This changes the software that starts the MMI's menu. A mistake can leave a black screen. Only for people who are 100 % sure they can rescue their MMI.
 Install and test **parked**, and check the reversing camera before driving. No warranty.
 
+## Community
+Want to talk about the project, ask a quick question or share how it works in your car? Join the Discord: **https://discord.gg/9XNkEPehxb**
+
+Releases, the changelog and bug reports stay here on GitHub. Please report bugs and attach logs as a [GitHub issue](https://github.com/Albatoruz/MMI-3G-Plus-reloaded/issues), so nothing gets lost.
+
 ## Contents
 | Folder | What |
 |---|---|
