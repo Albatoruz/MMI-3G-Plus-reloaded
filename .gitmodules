@@ -1,0 +1,3 @@
+[submodule "third_party/bmw-cic-mmi"]
+	path = third_party/bmw-cic-mmi
+	url = https://github.com/wdijahah/bmw-cic-mmi.git

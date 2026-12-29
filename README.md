@@ -180,8 +180,7 @@ projection. The renderer currently supports only 800×480.
 
 ### What changed and what has been tested
 
-- **Connection.** The wired receiver in the sibling checkout at
-  `bmw-cic-mmi/cpl/mmi` handles USB pairing, NCM networking, iAP2 and AirPlay.
+- **Connection.** The wired receiver handles USB pairing, NCM networking, iAP2 and AirPlay.
   It passes media to the Audi viewer through pipes.
 - **Video.** The Audi viewer uses h264bsd for Baseline CAVLC and the portable C
   implementation of c64avc for Main and High profile CABAC on the MMI CPU.
@@ -202,60 +201,52 @@ Look for `screen: first picture shown` in `status.txt` to confirm the layer appe
 
 ### Build the CarPlay SD card
 
-Use this procedure for the **combined menu** on a 9411 MMI 3G Plus. The build
-requires Linux, Git, Python 3.11 or newer, Pillow, DejaVu Sans and a configured
-QNX Momentics 6.3 SH4 cross-toolchain with USB support. Use a separate, empty
-FAT32 card. Keep the rescue card separate.
+Build the **combined menu** for a 9411 MMI 3G Plus with
+[`build-sd.sh`](build-sd.sh). The script initializes the BMW submodule and
+its wired dependencies, applies the Audi patch in a temporary directory,
+compiles both QNX programs and verifies the resulting ZIP.
 
-#### 1. Prepare the sources
+#### 1. Get the Audi project and installer
 
-Start in a new workspace. If you already have this Audi checkout, start in its
-parent directory and skip the first clone. Use a fresh BMW checkout for the
-patch. It adds the Audi wired receiver and adapts the portable decoder for SH4.
+Use Linux with Bash, Git, Python 3.11 or newer, Pillow, DejaVu Sans and a
+configured QNX Momentics 6.3 SH4 toolchain with USB support. Use a Git clone
+so the script can initialize submodules on the first build.
 
 ```sh
 git clone https://github.com/d4rpx1/MMI-3G-Plus-reloaded.git
-git clone https://github.com/wdijahah/bmw-cic-mmi.git
-git -C bmw-cic-mmi checkout --detach 0c9c3b160d7c8b5ddc32083ad2b8d2b08844048f
-git -C bmw-cic-mmi submodule update --init --recursive
-A="$PWD/MMI-3G-Plus-reloaded/android-auto"
-git -C bmw-cic-mmi apply --check "$A/patches/bmw-cic-wired.patch"
-git -C bmw-cic-mmi apply "$A/patches/bmw-cic-wired.patch"
+cd MMI-3G-Plus-reloaded
 ```
 
 Download the original `install-card-v0.5.6-beta.zip` from
-[Albatoruz’s v0.5.6-beta release](https://github.com/Albatoruz/MMI-3G-Plus-reloaded/releases/tag/v0.5.6-beta)
-into the workspace. Leave it unchanged. The generator verifies the archive
-and uses the original audio helpers and Android Auto installer. Building the
-card does not install Android Auto.
+[Albatoruz’s v0.5.6-beta release](https://github.com/Albatoruz/MMI-3G-Plus-reloaded/releases/tag/v0.5.6-beta).
+Keep it unchanged. The build verifies the installer and reuses its audio helpers.
+An unchanged extracted `install-card` directory also works.
 
-#### 2. Compile and assemble the card
+#### 2. Build the SD card ZIP
 
-Load your QNX environment in the same shell so the compiler and `ntosh-strip`
-are on PATH. The output directory for the card must be new.
+Load your QNX environment so `sh-unknown-nto-qnx6.3.0-gcc` and `ntosh-strip`
+are on PATH. If your tools have other names, set `CC` and `STRIP` accordingly.
+From the Audi project root, run
 
 ```sh
-export CC=sh-unknown-nto-qnx6.3.0-gcc
-OUT="$PWD/build-ami"
-sh bmw-cic-mmi/cpl/mmi/build.sh "$OUT/receiver"
-sh "$A/native/build_temporary.sh" "$OUT/view"
-ntosh-strip "$OUT/view/cp-view" "$OUT/receiver/mmi-wired"
-python3 -B "$A/tester/make_sd_menu.py" "$OUT/view/cp-view" \
-  "$OUT/receiver/mmi-wired" "$PWD/install-card-v0.5.6-beta.zip" "$OUT/card"
+./build-sd.sh "$HOME/Downloads/install-card-v0.5.6-beta.zip"
 ```
 
-The generator also accepts the unchanged extracted `install-card` directory in
-place of the ZIP. Stop if a command fails. A new card defaults to `auto`.
-For the display tested here, run `echo mm=170x101 > "$OUT/card/display.conf"`.
+The output is **`out/ami-sd-menu.zip`**. A successful build replaces the
+previous ZIP. Once the pinned submodules are available locally, you can
+rebuild offline. The script leaves the patch out of the submodule working tree.
 
-#### 3. Copy and check the card
+#### 3. Extract and check the card
 
-Copy the **contents** of `build-ami/card/` to the SD root. Keep the nested
-`install-card/` directory intact. Check that `copie_scr.sh`, `run.sh`,
-`carplay.sh`, `session.sh`, `display.conf`, `fs0-pages.bin`, `bin/cp-view`
-and `bin/mmi-wired` are present. Add your own authorized `MFI/certificate.p7b`
-and `MFI/identity.pk8` directly to the private card. Never commit or distribute
-those files, session logs or flash images. Safely eject the card.
+Extract the ZIP directly to the root of an empty FAT32 SD card. Keep the
+rescue card separate. Check that `copie_scr.sh`, `run.sh`, `display.conf`
+and `bin/` are at the root and `install-card/` is still a subdirectory.
+The ZIP uses `mm=170x101`. See [Display size and icon scaling](#display-size-and-icon-scaling)
+to adjust it for another panel.
+
+Add your own authorized `MFI/certificate.p7b` and `MFI/identity.pk8` directly
+to the private card. Never commit or distribute these files, session logs
+or flash images. Safely eject the card.
 
 #### 4. Choose a menu option
 

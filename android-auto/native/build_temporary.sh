@@ -6,7 +6,7 @@ cc=${CC:-sh-unknown-nto-qnx6.3.0-gcc}
 out=${1:?absolute output directory required}
 case "$out" in /*) ;; *) exit 2;; esac
 mkdir -p "$out"
-bmw=${BMW_ROOT:-../../../bmw-cic-mmi}
+bmw=${BMW_ROOT:?Run ./build-sd.sh to prepare the patched sources}
 avc="$bmw/com/c64avc/src"
 cic="$bmw/cpl/src/cic"
 set --

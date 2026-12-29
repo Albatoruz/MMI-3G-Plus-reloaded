@@ -1,6 +1,6 @@
 # Standalone temporary wired CarPlay test
 
-For the combined SD menu, CABAC playback and display settings, follow [Build the CarPlay SD card](../README.md#build-the-carplay-sd-card). The steps below describe the older standalone test. Prepare the patched BMW checkout as described in the README first.
+For the combined SD menu, CABAC playback and display settings, follow [Build the CarPlay SD card](../README.md#build-the-carplay-sd-card). The steps below describe the older standalone test. The combined build handles the submodule and patch automatically.
 
 **Parked or bench use only.** This 9411 MMI 3G Plus build has been tested on Linux with simulated devices and cross-compiled for QNX SH4. It has not been run on a car or a real iPhone. Camera priority and restoration of the Audi display have not been verified on hardware. Driving state is unavailable.
 
@@ -26,19 +26,13 @@ The design follows the [SD runner](https://github.com/rivit98/audi-MMI-tools/blo
 
 ## Build and test
 
-From the common parent, with a configured QNX SH4 toolchain and populated BMW submodules, build into fresh directories. The card generator refuses to overwrite an existing directory.
-
-```sh
-export CC=sh-unknown-nto-qnx6.3.0-gcc
-sh bmw-cic-mmi/cpl/mmi/build.sh /tmp/mmi-receiver
-A=MMI-3G-Plus-reloaded/android-auto
-sh "$A/native/build_temporary.sh" /tmp/mmi-view
-python3 -B "$A/tester/make_temporary.py" /tmp/mmi-view/cp-view /tmp/mmi-receiver/mmi-wired out/temporary-card
-```
-
-On Linux with host GCC, Python 3 and FFmpeg with libx264, run the test below. It substitutes a memory framebuffer, camera and button channel and uses dummy files in a temporary directory. It requires no MMI, real credentials or USB device.
+For the combined menu, run [the SD build script](../build-sd.sh) from the
+Audi repository root. The older standalone loader can be tested independently
+on Linux with GCC, Python 3 and FFmpeg with libx264. It substitutes a memory
+framebuffer, camera and button channel and uses dummy files in a temporary
+directory. It requires no MMI, real credentials or USB device.
 
 ```sh
 unset COMPILER_PATH
-python3 -B MMI-3G-Plus-reloaded/android-auto/tester/test/temporary_test.py
+python3 -B android-auto/tester/test/temporary_test.py
 ```
