@@ -14,9 +14,10 @@ shared = tester.parents[1] / "android-auto/native"
 
 
 def run(wd, args, inputs, expected):
-    def send(byte, value):
+    def send(byte, value, wheel=0):
         packet = bytearray(27)
         packet[14] = 1
+        packet[6] = wheel
         packet[byte] = value
         send_fd.send(packet)
 
@@ -34,11 +35,12 @@ def run(wd, args, inputs, expected):
                 time.sleep(.15)
                 assert proc.poll() is None
                 if inputs == ["triple"]:
-                    send(6,1)  # cancel the preceding short press
+                    send(1,128)  # a separate key cancels the preceding short press
+                    send(1,0)
                     for i in range(3):
-                        send(1,64)
-                        send(1,0)
-                        time.sleep(.17)
+                        send(1,64,1)
+                        send(1,0,1)
+                        time.sleep(.08)
                         if i < 2:
                             assert proc.poll() is None
                 else:

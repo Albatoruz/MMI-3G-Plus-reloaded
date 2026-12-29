@@ -15,7 +15,8 @@ mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
 # in RAM. Never copy a process list, firmware, identity or raw session log.
 boot_snapshot() (
     D=/mnt/mediadisk/mmi-carplay-wired
-    W=$RAM/mmi-cp-watch-v3
+    W=$RAM/mmi-cp-watch-v4
+    [ -d "$W" ] || W=$RAM/mmi-cp-watch-v3
     [ -d "$W" ] || W=$RAM/mmi-cp-watch
     check() {
         label=$1
@@ -27,14 +28,15 @@ boot_snapshot() (
         a=$(cksum < "$1") && b=$(cksum < "$2") && [ "$a" = "$b" ]
     }
     check active-startup matches /lsd/lsd.sh /mnt/efs-system/lsd/lsd.sh
-    check previous-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
-    check current-hook grep -q '^# MMI-wired-v3' /lsd/lsd.sh
+    check legacy-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
+    check previous-hook grep -q '^# MMI-wired-v3' /lsd/lsd.sh
+    check current-hook grep -q '^# MMI-wired-v4' /lsd/lsd.sh
     check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
     check back-seen test -f "$W/back-seen"
     if [ -f "$W/back-state" ]; then
         key_state=$(cat "$W/back-state")
         case "$key_state" in
-            waiting|input-ready|pressed|short|too-long|interrupted|held|triple|open-failed|read-failed)
+            waiting|input-ready|pressed|short|double|too-long|interrupted|held|triple|open-failed|read-failed)
                 echo "back-state $key_state" ;;
         esac
     fi
@@ -73,6 +75,9 @@ session_events() {
         while IFS= read -r event; do
             case "$event" in
                 "Installed wired session"|"Opening display"|"Display open failed"|"Waiting screen shown"|"No input reader"|"First frame decoded"|"Session timeout"|"Input or display exit"|\
+                "Wheel detected"|"Select detected"|"Key detected"|"Wheel sent"|"Button sent"|"Release sent"|"Maps requested"|"Control send failed"|\
+                "Phone requested Audi"|"iAP2 link closed"|"Control pipe closed"|"Receiver pipe closed or invalid"|"Viewer signalled"|"Viewer error"|"Viewer returned"|\
+                "Session completed"|"Session failed"|"Session interrupted"|\
                 "Exit MENU"|"Exit source key"|"Exit input closed"|"Exit display watchdog"|"Exit BACK before picture"|"Exit camera"|\
                 "Connecting 15s"|"Connecting 30s"|"Connecting 60s"|"Connecting 120s"|"Connecting 240s"|\
                 "Waiting for USB"|"AMI USB host ready"|"iPhone attached on AMI"|"USB mux and NCM open"|"USB host identity"|"USB mux starting"|"USB lockdown connecting"|\

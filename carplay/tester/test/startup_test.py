@@ -25,12 +25,13 @@ pidin() { echo private-process-name; [ ! -f waiter-running ] || echo ./waiter; }
     (watch/"back-state").write_text("short")
     (watch/"waiter").touch()
     (root/"waiter-running").touch()
-    (watch/"carplay.log").write_text("Opening display\nUSB trust accepted\nUSB session starting\nConnecting 60s\nExit BACK before picture\nConnecting private-message\nDisplay open failed\n")
+    (watch/"carplay.log").write_text("Opening display\nUSB trust accepted\nUSB session starting\nConnecting 60s\nExit BACK before picture\nWheel detected\nWheel sent\nButton sent\nRelease sent\nPhone requested Audi\nSession completed\nConnecting private-message\nDisplay open failed\n")
     report = run()
     assert "copied-listener yes" in report and "waiter running" in report
     assert "back-state short" in report
     assert "phase listening" in report and "back-seen yes" in report
     assert "USB trust accepted\nUSB session starting" in report
     assert "Connecting 60s\nExit BACK before picture" in report
+    assert "Wheel detected\nWheel sent\nButton sent\nRelease sent\nPhone requested Audi\nSession completed" in report
     assert "Display open failed" in report and "private" not in report
     print("PASS startup snapshot, listener detection and log filtering")

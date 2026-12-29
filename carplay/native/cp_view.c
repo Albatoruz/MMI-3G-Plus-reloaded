@@ -53,27 +53,40 @@ static pthread_mutex_t input_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *keys[32];
 static unsigned head, tail;
 enum { EXIT_MENU = 1, EXIT_SOURCE, EXIT_READER };
-static int quit, projecting;
+static int quit, projecting, wired_keys;
 static void enqueue(const char *key)
 {
-    if (tail - head < 32) keys[tail++ % 32] = key;
+    /* A burst of wheel reports must leave room to release Select, Home
+     * and BACK. Each is enqueued once per physical transition. */
+    unsigned limit = wired_keys && !strchr(key, '-') ? 29 : 32;
+    if (tail - head < limit) keys[tail++ % 32] = key;
 }
 
 static void controls(const unsigned char *b, int n)
 {
-    static unsigned held, nav;
-    unsigned press;
+    static unsigned held, nav, source_keys;
+    unsigned press, released;
     int steps;
     if (n != 27 || b[14] != 1) return;
     pthread_mutex_lock(&input_mutex);
     press = b[1] & ~held;
+    released = held & ~b[1];
     held = b[1];
     if (b[3] & 4) quit = EXIT_MENU;
-    else if (b[0] & (projecting ? 0x4b : 0x5b)) quit = EXIT_SOURCE;
+    else if (!projecting && (b[0] & 0x5b)) quit = EXIT_SOURCE;
+    else if (projecting && (b[0] & ~source_keys & 0x4b) && !b[1] && !b[6] && !b[7])
+        quit = EXIT_SOURCE;
+    source_keys = b[0];
     if (projecting) {
         if ((b[0] & 0x10) && !nav) enqueue("nav\n");
         nav = b[0] & 0x10;
-        if (press & 2) enqueue("home\n");
+        /* Preserve physical press duration for the CarPlay HID knob. */
+        if (wired_keys) {
+            if (released & 128) enqueue("ok-\n");
+            if (released & 64) enqueue("back-\n");
+            if (released & 2) enqueue("home-\n");
+        }
+        if (press & 2) enqueue(wired_keys ? "home+\n" : "home\n");
         if (press & 1) enqueue("next\n");
         if (press & 8) enqueue("prev\n");
         if (press & 4) enqueue("play\n");
@@ -83,8 +96,8 @@ static void controls(const unsigned char *b, int n)
         while (steps > 0) { enqueue("right\n"); --steps; }
         while (steps < 0) { enqueue("left\n"); ++steps; }
     }
-    if (press & 128) enqueue("ok\n");
-    if (press & 64) enqueue("back\n");
+    if (press & 128) enqueue(wired_keys ? "ok+\n" : "ok\n");
+    if (press & 64) enqueue(wired_keys ? "back+\n" : "back\n");
     pthread_mutex_unlock(&input_mutex);
 }
 
@@ -127,7 +140,8 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
     int ami = getenv("MMI_AMI_VIEW") != NULL, page = 18;
     uint64_t first_picture_limit = ami ? 330000000ULL : 150000000ULL;
     uint64_t failure_until = 0;
-    unsigned elapsed = 0;
+    unsigned elapsed = 0, observed = 0;
+    const char *pending = NULL;
     static const unsigned seconds[] = {15, 30, 60, 120, 240};
     static const char *waits[] = {"Connecting 15s", "Connecting 30s", "Connecting 60s",
                                   "Connecting 120s", "Connecting 240s"};
@@ -177,10 +191,11 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
         }
         pthread_mutex_lock(&input_mutex);
         done = quit;
-        if (head != tail) key = keys[head++ % 32];
+        if (pending) key = pending;
+        else if (head != tail) key = keys[head++ % 32];
         pthread_mutex_unlock(&input_mutex);
         int rescued = fbs_rescued();
-        if (done || rescued || (!visible && key && !strcmp(key, "back\n"))) {
+        if (done || rescued || (!visible && key && (!strcmp(key, "back\n") || !strcmp(key, "back+\n")))) {
             milestone(done == EXIT_MENU ? "Exit MENU" :
                       done == EXIT_SOURCE ? "Exit source key" :
                       done == EXIT_READER ? "Exit input closed" :
@@ -193,7 +208,24 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
             usleep(20000);
             continue;
         }
-        if (key && fbs_ready() && projection_send(p, key, strlen(key))) return 1;
+        if (key && visible) {
+            unsigned bit = !strcmp(key,"right\n") || !strcmp(key,"left\n") ? 1 :
+                           !strcmp(key,"ok+\n") ? 2 : 4;
+            if (!(observed & bit)) {
+                observed |= bit;
+                milestone(bit == 1 ? "Wheel detected" : bit == 2 ? "Select detected" : "Key detected");
+            }
+            /* A full receiver pipe can otherwise drop a button release.
+             * Keep the command in order and retry on the next display tick. */
+            size_t bytes = strlen(key);
+            ssize_t sent = write(p->input, key, bytes);
+            if (sent < 0 && (errno == EAGAIN || errno == EINTR)) pending = key;
+            else if (sent == (ssize_t)bytes) pending = NULL;
+            else {
+                milestone("Control pipe closed");
+                return 1;
+            }
+        }
 #ifdef AMI_AVC
         if (ami && video && !visible && now-video_start >= 25000000ULL) {
             milestone("No decoded picture within 25s of video headers");
@@ -234,7 +266,10 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
             continue;
         }
         if (kind < 0) { milestone("Receiver pipe closed or invalid"); return 1; }
-        if (kind == 'H' || kind == 'E') return 0;
+        if (kind == 'H' || kind == 'E') {
+            milestone(kind == 'H' ? "Phone requested Audi" : "iAP2 link closed");
+            return 0;
+        }
         if (kind == 'M' || kind == 'm') {
             if (wired_audio) {
                 if (kind == 'M') audio_start(&microphone,1);
@@ -341,7 +376,8 @@ int main(int argc, char **argv)
     }
     if (getenv("MMI_DISK_RECEIVER")) args[0] = "/mnt/mediadisk/mmi-carplay/mmi-wired";
     projecting = !h4;
-    wired_audio = projecting && getenv("MMI_AMI_VIEW");
+    wired_keys = projecting && getenv("MMI_AMI_VIEW");
+    wired_audio = wired_keys;
 #ifndef CP_IOM
     wired_audio = wired_audio && !access("./aa-sound",X_OK);
 #endif
@@ -356,6 +392,7 @@ int main(int argc, char **argv)
         if (getenv("MMI_AMI_VIEW")) ami_avc_open(milestone);
 #endif
         rc = session(&p, argv[1], &cam);
+        milestone(stopping ? "Viewer signalled" : rc ? "Viewer error" : "Viewer returned");
 #ifdef AMI_AVC
         if (getenv("MMI_AMI_VIEW")) ami_avc_close();
 #endif

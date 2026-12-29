@@ -142,7 +142,7 @@ new file mode 100644
 index 0000000..4679e85
 --- /dev/null
 +++ b/cpl/mmi/receiver.c
-@@ -0,0 +1,409 @@
+@@ -0,0 +1,417 @@
 +/* SPDX-License-Identifier: GPL-3.0-only
 + * One wired session. stdin carries commands, stdout carries framed media.
 + * Keep CIC controller recovery and the HmiMain plugin out of this process. */
@@ -382,6 +382,14 @@ index 0000000..4679e85
 +        bit = 2;
 +        rc = airplay_knob(ap, key[0]=='l' ? -1 : 1);
 +    }
++    for (i=0; i<3; i++) {
++        size_t n = strlen(names[i]);
++        if (!strncmp(key,names[i],n) && (key[n]=='+' || key[n]=='-') && !key[n+1]) {
++            bit = key[n]=='+' ? 4 : 8;
++            rc = airplay_button(ap,buttons[i],key[n]=='+');
++            break;
++        }
++    }
 +    for (i=0; i<7; i++) if (!strcmp(key,names[i])) {
 +        bit = 4;
 +        rc = airplay_button(ap,buttons[i],true);
@@ -390,7 +398,7 @@ index 0000000..4679e85
 +    if (bit && !(seen & (rc ? bit << 4 : bit))) {
 +        seen |= rc ? bit << 4 : bit;
 +        milestone(rc ? "Control send failed" : bit == 1 ? "Maps requested" :
-+                  bit == 2 ? "Wheel sent" : "Button sent");
++                  bit == 2 ? "Wheel sent" : bit == 8 ? "Release sent" : "Button sent");
 +    }
 +    if (!strcmp(key,"up") || !strcmp(key,"down") || !strcmp(key,"dleft") || !strcmp(key,"dright")) {
 +        airplay_tilt(ap, !strcmp(key,"dleft") ? -127 : !strcmp(key,"dright") ? 127 : 0,

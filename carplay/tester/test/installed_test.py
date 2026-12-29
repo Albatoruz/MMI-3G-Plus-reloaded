@@ -63,7 +63,12 @@ if [ "$SIM_ACTIVE" = yes ] || [ -f listening-test ]; then echo waiter; fi
     viewer=b"""#!/bin/sh
 if [ "$1" = --wait-back ]; then
     if [ ! -e tried ]; then touch tried; exit 1; fi
-    [ ! -e tested ] || exit 1
+    if [ -e tested ]; then
+        [ -e reopen ] || exit 1
+        rm -f reopen
+        touch reopened
+        exit 0
+    fi
     touch listening-test
     while [ -d ../mmi-cp-install ]; do sleep .05; done
     rm -f listening-test
@@ -102,6 +107,12 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         else:
             manager=manager.replace(expected,cksum(v2))
         old_starts.append(v2)
+    v3=Path(__file__).with_name("boot-v3.fixture").read_text().replace("@START@","3758875660 2643").encode()+factory
+    if real:
+        assert cksum(v3)=="796767622 3794"
+    else:
+        manager=manager.replace("796767622 3794",cksum(v3))
+    old_starts.append(v3)
     for name in ("installed.sh","boot-hook.sh"):
         f=sd/name
         before=cksum(f.read_bytes())
@@ -161,13 +172,13 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     (sd/"MFI/identity.pk8").write_bytes(b"dummy")
     del env["FAIL_MV"]
     if not real:
-        stale=ram/"mmi-cp-watch"
+        stale=ram/"mmi-cp-watch-v3"
         stale.mkdir()
         (stale/"phase").write_text("listening")
         sd.rename(root/"disconnected")
         app.rename(disk/"delayed")
         subprocess.run(["bash",start],env=env,cwd=root,check=True,timeout=2)
-        watch=ram/"mmi-cp-watch-v3"
+        watch=ram/"mmi-cp-watch-v4"
         for _ in range(40):
             if (watch/"phase").exists() and (watch/"phase").read_text().strip()=="waiting-media":
                 break
@@ -178,8 +189,8 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         assert (root/"original-started").exists()
         assert (stale/"phase").read_text()=="listening"
         for _ in range(80):
-            trace=ram/"mmi-cp-watch-v3/carplay.log"
-            if trace.exists() and "projected" in trace.read_text() and not (ram/"mmi-cp-test").exists():
+            trace=ram/"mmi-cp-watch-v4/carplay.log"
+            if trace.exists() and "projected\nSession completed" in trace.read_text() and not (ram/"mmi-cp-test").exists():
                 break
             time.sleep(.05)
         else:
@@ -187,6 +198,14 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         (root/"disconnected").rename(sd)
         assert (watch/"back-seen").exists() and (watch/"tried").exists()
         assert (watch/"lockdown/paired").exists()
+        trace.write_text("")  # require completion of the second session
+        (watch/"reopen").touch()
+        for _ in range(80):
+            if (watch/"reopened").exists() and "Session completed" in trace.read_text() and not (ram/"mmi-cp-test").exists():
+                break
+            time.sleep(.025)
+        else:
+            raise AssertionError("listener failed to reopen after viewer exit")
         act("listen")
         assert (watch/"lockdown/paired").exists()
         print("PASS private RAM pairing retained after disconnect, no duplicate listener")
@@ -261,7 +280,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         assert "listener running" in marker.read_text()
         assert (watch/"waiter").read_bytes()==viewer
         assert (watch/"start.sh").read_bytes()==(app/"installed.sh").read_bytes()
-        assert (ram/"mmi-cp-watch-v3.previous/waiter").read_bytes()==b"old viewer"
+        assert (ram/"mmi-cp-watch-v4.previous/waiter").read_bytes()==b"old viewer"
         for _ in range(80):
             if (watch/"lockdown/paired").exists() and not (ram/"mmi-cp-test").exists():
                 break
@@ -279,7 +298,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     act("rescue")
     assert start.read_bytes()==factory and not list(disk.iterdir())
     print("PASS recovery from an interrupted directory swap")
-    print("PASS six previous releases, same-version reinstall, rollback, identity and recovery")
+    print("PASS seven previous releases, same-version reinstall, rollback, identity and recovery")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 

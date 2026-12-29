@@ -3,7 +3,7 @@
 umask 077
 ulimit -c 0 2>/dev/null
 D=/mnt/mediadisk/mmi-carplay-wired
-R=/fs/tmpfs/mmi-cp-watch-v3
+R=/fs/tmpfs/mmi-cp-watch-v4
 session=/fs/tmpfs/mmi-cp-test
 [ "$PWD" = "$R" ] || exit 1
 sum() {
@@ -66,5 +66,10 @@ while [ -f "$D/owner" ]; do
         echo "Installed wired session" > "$MMI_CP_TRACE"
         ./cp-view "$D/owner" </dev/null >/dev/null 2>&1
     )
-    sleep 1
+    result=$?
+    case "$result" in
+        0) echo "Session completed" >> "$MMI_CP_TRACE" ;;
+        1) echo "Session failed" >> "$MMI_CP_TRACE" ;;
+        *) echo "Session interrupted" >> "$MMI_CP_TRACE" ;;
+    esac
 done

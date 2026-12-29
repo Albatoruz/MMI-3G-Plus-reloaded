@@ -245,6 +245,9 @@ After a successful installation or a manual session the card checks the
 listener and tries to start it if missing. See `carplay-listener.txt`.
 After installing this build you can also tap BACK three times quickly.
 Check `back-state` in the next startup report for the last detected gesture.
+The report distinguishes detected controls from commands sent by the receiver.
+A successful send does not confirm that the phone acted on it. MENU exits,
+and the listener resumes as soon as the session finishes cleaning up.
 
 To check the listener without launching CarPlay, insert the main SD card.
 Choose **Close** and wait for Audi to return. The main card can start a missing
@@ -263,7 +266,7 @@ names, elapsed connection checkpoints and viewer exit reasons without phone
 identifiers or pairing records.
 
 The installer reports its result in `status.txt` on the SD card. The running
-app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v3/carplay.log` until
+app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v4/carplay.log` until
 the next session or restart. A playback request in the trace cannot confirm
 that the speakers produced sound.
 

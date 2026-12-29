@@ -1,11 +1,11 @@
 #!/bin/ksh
-# MMI-wired-v3. Start a separate shell before J9. Audi continues immediately.
+# MMI-wired-v4. Start a separate shell before J9. Audi continues immediately.
 /bin/ksh -c '
     trap "" 1
     umask 077
     PATH=$PATH:/bin:/usr/bin:/proc/boot
     export PATH
-    R=/fs/tmpfs/mmi-cp-watch-v3
+    R=/fs/tmpfs/mmi-cp-watch-v4
     D=/mnt/mediadisk/mmi-carplay-wired
     n=0
     until mount | grep " /fs/tmpfs " >/dev/null; do

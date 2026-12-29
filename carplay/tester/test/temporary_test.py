@@ -133,7 +133,7 @@ for key in sys.stdin:
         subprocess.Popen(
             [exe, marker],
             cwd=wd,
-            env=dict(os.environ, BUTTON_FD=str(reader.fileno()), MMI_CP_TRACE="trace"),
+            env=dict(os.environ, BUTTON_FD=str(reader.fileno()), MMI_CP_TRACE="trace", MMI_AMI_VIEW="1"),
             pass_fds=[reader.fileno()],
         ) as proc,
     ):
@@ -146,9 +146,10 @@ for key in sys.stdin:
             else:
                 wait_for(lambda: layers.exists() and "90" in layers.read_text(), proc)
 
-            def press(byte, value):
+            def press(byte, value, source=0):
                 b = bytearray(27)
                 b[14] = 1
+                b[0] = source
                 b[byte] = value
                 keys.send(b)
 
@@ -157,12 +158,25 @@ for key in sys.stdin:
                 assert proc.wait(4) == 0
                 assert "Exit BACK before picture" in (wd/"trace").read_text()
                 return
-            if mode == "keys":
+            if mode == "burst":
+                press(1, 128)
+                for _ in range(5):
+                    packet = bytearray(27)
+                    packet[14], packet[1], packet[6] = 1, 128, 16
+                    keys.send(packet)
+                press(1, 0)
+                log = wd / "keys"
+                wait_for(lambda: log.exists() and "ok-" in log.read_text(), proc)
+                events = log.read_text().split()
+                assert events[0] == "ok+" and events[-1] == "ok-"
+                assert len(events) > 2 and set(events[1:-1]) == {"right"}
+                press(3, 4)
+            elif mode == "keys":
                 press(6, 2)
                 press(7, 1)
-                press(1, 128)
-                press(1, 128)
-                press(1, 0)
+                press(1, 128, 2)
+                press(1, 128, 2)
+                press(1, 0, 2)
                 press(0, 16)
                 press(0, 16)
                 press(1, 2)
@@ -170,15 +184,16 @@ for key in sys.stdin:
                 press(1, 8)
                 press(1, 4)
                 press(1, 64)
+                press(1, 0)
                 log = wd / "keys"
-                wait_for(lambda: log.exists() and "back" in log.read_text(), proc)
+                wait_for(lambda: log.exists() and "back-" in log.read_text(), proc)
                 assert log.read_text().split() == [
                     "right",
                     "right",
                     "left",
-                    "ok",
-                    "nav", "home", "next", "prev", "play",
-                    "back",
+                    "ok+", "ok-",
+                    "nav", "home+", "home-", "next", "prev", "play",
+                    "back+", "back-",
                 ]
                 press(3, 4)
             elif mode == "pull":
@@ -244,7 +259,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ],
         check=True,
     )
-    for mode in ("busy", "connecting", "keys", "pull", "reverse", "signal"):
+    for mode in ("busy", "connecting", "keys", "burst", "pull", "reverse", "signal"):
         exercise(root, exe, mode)
         print("PASS", mode)
     wd = root / "h4"

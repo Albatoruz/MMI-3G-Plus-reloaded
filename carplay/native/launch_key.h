@@ -21,7 +21,9 @@ static int wait_for_back(void)
         if (n != 27 || b[14] != 1) continue;
         uint64_t now = aa_mono_us();
         if (!traffic) { back_state("input-ready"); traffic = 1; }
-        if (b[0] || b[3] || b[6] || b[7] || (b[1] & ~64)) {
+        /* Knob detents and unrelated panel status may accompany BACK.
+         * Reject key chords, but count the BACK edges independently. */
+        if ((b[3] & 4) || (b[1] & ~64) || (b[0] & 0x5b)) {
             if (down || taps) back_state("interrupted");
             down = 0;
             taps = 0;
@@ -40,9 +42,9 @@ static int wait_for_back(void)
             }
             /* A second deliberate gesture for consoles that report taps
              * instead of keeping BACK asserted for the whole hold. */
-            if (duration < 500000ULL) {
-                if (!taps || now-last > 700000ULL) taps = 1;
-                else if (now-last >= 100000ULL) ++taps;
+            if (duration < 650000ULL) {
+                if (!taps || now-last > 900000ULL) taps = 1;
+                else if (now-last >= 50000ULL) ++taps;
                 last = now;
                 if (taps == 3) {
                     back_state("triple");
@@ -50,7 +52,7 @@ static int wait_for_back(void)
                     return 0;
                 }
             } else taps = 0;
-            back_state(duration > 6000000ULL ? "too-long" : "short");
+            back_state(duration > 6000000ULL ? "too-long" : taps == 2 ? "double" : "short");
         }
     }
     close(fd);
