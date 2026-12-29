@@ -1,5 +1,8 @@
 /* One nonblocking endpoint per Audi helper. All control happens on the
  * viewer thread. No samples or helper output go to the SD card. */
+#ifdef CP_IOM
+#include "cp_speaker.h"
+#endif
 struct cp_audio {
     pid_t pid;
     int fd;
@@ -25,6 +28,10 @@ static void audio_stop(struct cp_audio *a)
             while (waitpid(a->pid, &status, 0) < 0 && errno == EINTR) {}
         }
     }
+#ifdef CP_IOM
+    /* A wedged player may have required SIGKILL before it could unlink. */
+    if (a == &speaker && a->pid > 0) unlink("carplay.wav");
+#endif
     a->pid = 0;
 }
 
@@ -32,6 +39,13 @@ static int audio_start(struct cp_audio *a, int capture)
 {
     int f[2], parent, child;
     char *args[] = {capture ? "./aa-mic" : "./aa-sound", "-g", capture ? "100" : "65", NULL};
+#ifdef CP_IOM
+    if (!capture) {
+        args[0] = viewer_path;
+        args[1] = "--speaker";
+        args[2] = NULL;
+    }
+#endif
     if (a->pid > 0) return 0;
     if (pipe(f)) return -1;
     parent = f[capture ? 0 : 1];
@@ -71,7 +85,12 @@ static void play_audio(const unsigned char *buf, size_t len, uint64_t now)
     if (!audio_start(&speaker,0)) {
         ssize_t sent = write(speaker.fd,buf,len);
         speaker.last = now;
-        if (sent >= 0 || errno == EAGAIN || errno == EINTR) return;
+        if (sent == (ssize_t)len) return;
+        if (sent >= 0 || errno == EAGAIN || errno == EINTR) {
+            static int warned;
+            if (!warned++) milestone("PCM pipe full or short write");
+            return;
+        }
         milestone("Audio output unavailable");
         audio_stop(&speaker);
     }

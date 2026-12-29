@@ -139,10 +139,10 @@ index 0000000..a3b9ea5
 +}
 diff --git a/cpl/mmi/receiver.c b/cpl/mmi/receiver.c
 new file mode 100644
-index 0000000..1111f02
+index 0000000..4679e85
 --- /dev/null
 +++ b/cpl/mmi/receiver.c
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,409 @@
 +/* SPDX-License-Identifier: GPL-3.0-only
 + * One wired session. stdin carries commands, stdout carries framed media.
 + * Keep CIC controller recovery and the HmiMain plugin out of this process. */
@@ -363,17 +363,34 @@ index 0000000..1111f02
 +#endif
 +    packet('E', NULL, 0);
 +}
++static void milestone(const char *event);
 +static void input(struct airplay_server *ap, const char *key)
 +{
 +    static const char *names[] = {"ok","home","back","play","next","prev","search"};
 +    static const enum airplay_button buttons[] = {AIRPLAY_BUTTON_SELECT, AIRPLAY_BUTTON_HOME,
 +        AIRPLAY_BUTTON_BACK, AIRPLAY_BUTTON_PLAY_PAUSE, AIRPLAY_BUTTON_NEXT, AIRPLAY_BUTTON_PREVIOUS, AIRPLAY_BUTTON_SIRI};
 +    int i;
++    static unsigned seen;
++    int rc = 0;
++    unsigned bit = 0;
++    if (!strcmp(key,"nav")) {
++        bit = 1;
++        rc = airplay_request_ui(ap,"maps:");
++    }
 +    if (!strcmp(key,"refresh")) airplay_force_key_frame(ap);
-+    if (!strcmp(key,"left") || !strcmp(key,"right")) airplay_knob(ap, key[0]=='l' ? -1 : 1);
++    if (!strcmp(key,"left") || !strcmp(key,"right")) {
++        bit = 2;
++        rc = airplay_knob(ap, key[0]=='l' ? -1 : 1);
++    }
 +    for (i=0; i<7; i++) if (!strcmp(key,names[i])) {
-+        airplay_button(ap,buttons[i],true);
-+        airplay_button(ap,buttons[i],false);
++        bit = 4;
++        rc = airplay_button(ap,buttons[i],true);
++        rc |= airplay_button(ap,buttons[i],false);
++    }
++    if (bit && !(seen & (rc ? bit << 4 : bit))) {
++        seen |= rc ? bit << 4 : bit;
++        milestone(rc ? "Control send failed" : bit == 1 ? "Maps requested" :
++                  bit == 2 ? "Wheel sent" : "Button sent");
 +    }
 +    if (!strcmp(key,"up") || !strcmp(key,"down") || !strcmp(key,"dleft") || !strcmp(key,"dright")) {
 +        airplay_tilt(ap, !strcmp(key,"dleft") ? -127 : !strcmp(key,"dright") ? 127 : 0,
@@ -396,6 +413,7 @@ index 0000000..1111f02
 +static void run_controls(struct airplay_server *ap)
 +{
 +    char key[64];
++    setvbuf(stdin,NULL,_IONBF,0);
 +    while (fgets(key,sizeof key,stdin)) {
 +        key[strcspn(key,"\r\n")] = 0;
 +        if (!strcmp(key,"quit")) break;

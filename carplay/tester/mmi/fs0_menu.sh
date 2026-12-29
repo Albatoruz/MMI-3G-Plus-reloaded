@@ -100,7 +100,7 @@ case "$rc" in
             ./cp-view fs0-pages.bin
         fi
         exit "$result" ;;
-    20) dir=$SD; entry=carplay.sh; expected="@CPENTRY@" ;;
+@PROBE_LAUNCH@
     21) [ ! -f "$R/installed.tag" ] || fail "Remove CarPlay before installing Android Auto"
         [ ! -f /mnt/efs-system/mmi3gplus/enabled ] || fail "App connect already installed"
         dir=$SD/install-card; entry=run.sh; expected="@AAENTRY@"

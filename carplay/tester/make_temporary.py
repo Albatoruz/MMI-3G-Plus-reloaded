@@ -1,7 +1,5 @@
-"""Build only the temporary SD tree. Never package private identity files."""
+"""Shared SD payload and legacy probe test fixtures."""
 
-import argparse
-from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
@@ -26,6 +24,12 @@ def package(card, view, wired, screens=None, audio=None):
         dict(SOUND=cksum(audio[0]) if audio else "", MIC=cksum(audio[1]) if audio else "",
              VIEW=cksum(view), WIRED=cksum(wired), SESSION=cksum(session), WAIT=cksum(screens) if screens else ""),
     )
+    payload(card, view, wired)
+    (card / "session.sh").write_bytes(session)
+    (card / "run.sh").write_bytes(run)
+
+
+def payload(card, view, wired):
     card.mkdir(parents=True, exist_ok=False)
     (card / "bin").mkdir()
     (card / "MFI").mkdir()
@@ -34,19 +38,4 @@ def package(card, view, wired, screens=None, audio=None):
     )
     (card / "bin/cp-view").write_bytes(view)
     (card / "bin/mmi-wired").write_bytes(wired)
-    (card / "session.sh").write_bytes(session)
-    (card / "run.sh").write_bytes(run)
     (card / "copie_scr.sh").write_bytes(autorun(script("launcher.sh", {})))
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("view", type=Path)
-    parser.add_argument("receiver", type=Path)
-    parser.add_argument("card", type=Path)
-    args = parser.parse_args()
-    package(
-        args.card,
-        program(args.view, b"/dev/ipc/ch8"),
-        program(args.receiver, b"com.apple.carkit.service"),
-    )

@@ -24,15 +24,14 @@ def page(n, combined=False, wired=False):
     menu = combined and n in (0, 1, 13, 14)
     if wired and (menu or n in (25,26,31,32,33,34)):
         installed = n in (26,31,32,33,34)
-        selected = {0:0,1:1,13:2,25:3,26:3,14:4,31:0,32:1,33:2,34:4}[n]
-        names = ("Close","Extract FS0","Launch CarPlay from SD",
+        selected = {0:0,1:1,13:2,25:2,26:2,14:3,31:0,32:1,33:2,34:3}[n]
+        names = ("Close","Extract FS0",
                  "Remove CarPlay" if installed else "Install CarPlay","Install Android Auto")
         for i,name in enumerate(names):
-            y = 81 + i*53
+            y = 90 + i*62
             d.rectangle((44,y,755,y+47), "#b52d29" if i==selected else "#243140")
             label(68,y+6,name,25)
         label(44,360,("Return to Audi","Save a private flash image on the card",
-              "Temporary wired session via AMI USB",
               "Restore Audi startup and remove the app" if installed else "Start without SD by holding BACK",
               "Separate permanent installer")[selected],20,muted)
     elif wired and n in (19,20,21):
@@ -106,7 +105,7 @@ def page(n, combined=False, wired=False):
             36: ("Pairing your iPhone", "Accept Trust on your iPhone if prompted.", "First-time pairing may take a few minutes."),
             37: ("Waiting for USB access", "Disconnect and reconnect the iPhone data cable.", "Make sure Android Auto is no longer running."),
             38: ("Starting CarPlay", "Allow CarPlay on your iPhone if prompted.", "The connection uses the USB cable."),
-            39: ("CarPlay could not start", "Check the cable and the prompts on your iPhone.", "See carplay.log and status.txt on the card.")
+            39: ("CarPlay could not start", "Check the cable and the prompts on your iPhone.", "Press BACK and try connecting again.")
         }[n]
         label(44, 104, title, 36)
         label(44, 191, action, 24)
@@ -182,7 +181,7 @@ def build(view, card):
     for name, data in files.values():
         (card / name).write_bytes(data)
     sums = {key: cksum(data) for key, (_, data) in files.items()}
-    sums.update(MANAGE="", FILTER="", PROBE="", CPENTRY="", AAENTRY="", COMMON="", MANIFEST="")
+    sums.update(MANAGE="", FILTER="", PROBE="", PROBE_LAUNCH="", AAENTRY="", COMMON="", MANIFEST="")
     (card / "run.sh").write_bytes(script("fs0_menu.sh", sums))
     (card / "fs0-backup.tag").write_text("Interactive FS0 backup\n")
     (card / "copie_scr.sh").write_bytes(autorun(script("launcher.sh", {})))

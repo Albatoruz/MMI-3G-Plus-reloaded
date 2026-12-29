@@ -68,6 +68,9 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     manager=(sd/"carplay_disk.sh").read_text()
     if not real:
         manager=manager.replace("1355093819 2841",cksum(factory)).replace("3713640781 27890368",cksum(menu.read_bytes()))
+    previous=(sd/"boot-hook.sh").read_text().replace(cksum((sd/"installed.sh").read_bytes()),"1972191080 1736")
+    assert cksum(previous.encode())=="1752243188 484"
+    manager=manager.replace("1752243188 484",cksum(mapped(previous).encode()))
     for name in ("installed.sh","boot-hook.sh"):
         f=sd/name
         before=cksum(f.read_bytes())
@@ -132,6 +135,11 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     act(23)
     act("rescue")
     assert start.read_bytes()==factory and not app.exists() and not backup.exists()
+    act(23)
+    start.write_bytes(factory+mapped(previous).encode())
+    act(24)
+    assert start.read_bytes()==factory and not app.exists()
+    print("PASS exact previous wired hook removal")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 

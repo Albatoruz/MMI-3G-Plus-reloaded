@@ -9,8 +9,10 @@
 #include "lmfb.h"
 #include "lmshow.h"
 
+int __real_open(const char *, int, ...);
 int __wrap_open(const char *file, int flags, ...)
 {
+    if (strstr(file, "/carplay.wav") && (flags & O_CREAT)) return __real_open(file,flags,0600);
     assert(!strcmp(file, "/dev/ipc/ch8") && flags == (O_RDONLY | O_CLOEXEC));
     int fd = atoi(getenv("BUTTON_FD"));
     assert(fcntl(fd, F_SETFD, FD_CLOEXEC) == 0);

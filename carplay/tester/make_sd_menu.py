@@ -1,4 +1,4 @@
-"""Combine the unmodified upstream install card with RAM CarPlay and FS0 extraction."""
+"""Combine the unmodified upstream install card with installed CarPlay and FS0 extraction."""
 import argparse
 import hashlib
 import shutil
@@ -7,7 +7,7 @@ import zipfile
 
 from card_common import autorun, cksum, script
 from make_fs0_menu import pages
-from make_temporary import package, program
+from make_temporary import package, program, payload
 
 # https://github.com/Albatoruz/MMI-3G-Plus-reloaded/releases/tag/v0.5.6-beta
 STOCK = "feba00c0e25ca5acd5d72599287813d7fcfbf0077bad10ffc26c88a02d576ff2"
@@ -30,7 +30,7 @@ def stock_digest(root):
 
 def wired_installer(card, sums, receiver, audio):
     checks = dict(VIEW=sums["VIEW"], PAGES=sums["PAGES"], WIRED=cksum(receiver),
-                  SOUND=cksum(audio[0]), MIC=cksum(audio[1]))
+                  MIC=cksum(audio[1]))
     start = script("installed.sh", checks)
     checks["START"] = cksum(start)
     hook = script("boot-hook.sh", checks)
@@ -66,8 +66,11 @@ def build(view, wired, installer, card, probe=None, wireless=None):
         else:
             with zipfile.ZipFile(installer) as stock:
                 audio = [stock.read(n) for n in paths]
-    package(card, viewer, receiver, screens, audio)
-    (card / "run.sh").rename(card / "carplay.sh")
+    if probe:
+        package(card, viewer, receiver, screens, audio)
+        (card / "run.sh").rename(card / "carplay.sh")
+    else:
+        payload(card, viewer, receiver)
     if installer.is_dir():
         shutil.copytree(installer, card / "install-card")
     else:
@@ -81,11 +84,14 @@ def build(view, wired, installer, card, probe=None, wireless=None):
     for marker in ("fs0-backup.tag", "combined-menu.tag"):
         (card / marker).write_text("MMI SD menu\n")
     files = dict(VIEW="bin/cp-view", COPY="extract.sh", PAGES="fs0-pages.bin",
-                 CPENTRY="carplay.sh", AAENTRY="install-card/run.sh",
+                 AAENTRY="install-card/run.sh",
                  COMMON="install-card/common.sh", MANIFEST="install-card/files/manifest.txt")
     sums = {key: cksum((card / path).read_bytes()) for key, path in files.items()}
+    sums["PROBE_LAUNCH"] = ""
     sums["PROBE"] = sums["FILTER"] = ""
     if probe:
+        entry = cksum((card / "carplay.sh").read_bytes())
+        sums["PROBE_LAUNCH"] = f'    20) dir=$SD; entry=carplay.sh; expected="{entry}" ;;'
         helper = script("wlan_filter.sh", {})
         (card / "wlan_filter.sh").write_bytes(helper)
         sums["FILTER"] = cksum(helper)

@@ -153,6 +153,12 @@ for key in sys.stdin:
                 press(1, 128)
                 press(1, 128)
                 press(1, 0)
+                press(0, 16)
+                press(0, 16)
+                press(1, 2)
+                press(1, 1)
+                press(1, 8)
+                press(1, 4)
                 press(1, 64)
                 log = wd / "keys"
                 wait_for(lambda: log.exists() and "back" in log.read_text(), proc)
@@ -161,6 +167,7 @@ for key in sys.stdin:
                     "right",
                     "left",
                     "ok",
+                    "nav", "home", "next", "prev", "play",
                     "back",
                 ]
                 press(3, 4)

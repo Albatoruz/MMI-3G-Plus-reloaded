@@ -16,9 +16,9 @@ with tempfile.TemporaryDirectory() as tmp:
         (sd / name).touch()
     for mode in ("close", "cp", "aa", "corrupt", "copy"):
         rc = {"close": 0, "cp": 20, "aa": 21, "corrupt": 21, "copy": 22}[mode]
-        sums = {"MANAGE": "", "PROBE": "", "FILTER": ""}
+        sums = {"MANAGE": "", "PROBE": "", "FILTER": "", "PROBE_LAUNCH": ""}
         for key, name in dict(VIEW="bin/cp-view", COPY="extract.sh", PAGES="fs0-pages.bin",
-                              CPENTRY="carplay.sh", AAENTRY="install-card/run.sh",
+                              AAENTRY="install-card/run.sh",
                               COMMON="install-card/common.sh", MANIFEST="install-card/files/manifest.txt").items():
             f = sd / name
             f.parent.mkdir(exist_ok=True, parents=True)
@@ -34,12 +34,12 @@ with tempfile.TemporaryDirectory() as tmp:
         run = run.replace("/bin/ksh", "/bin/sh").replace("/mnt/efs-system", str(sd))
         (sd / "run.sh").write_text(run)
         result = subprocess.run(["sh", sd / "run.sh", sd])
-        assert result.returncode == int(mode == "corrupt")
+        assert result.returncode == (20 if mode == "cp" else int(mode == "corrupt"))
         assert not list(ram.iterdir())
         for folder in (sd, sd / "install-card"):
             output = folder / "result"
-            assert output.exists() == (mode in ("cp", "copy") if folder == sd else mode == "aa")
+            assert output.exists() == (mode == "copy" if folder == sd else mode == "aa")
             if output.exists():
                 assert output.read_text().strip() == str(folder)
                 output.unlink()
-        print("PASS", mode)
+        print("PASS", "retired live action refused" if mode == "cp" else mode)

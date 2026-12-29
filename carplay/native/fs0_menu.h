@@ -94,7 +94,7 @@ static int backup_menu(cam_t *cam, char *sd)
                 if (combined && page == WLAN_TEST) return connection_test(cam, tag, start, 0);
                 if (combined && page == CARPLAY && !access("wlan-probe", X_OK)) {
                     page = WLAN_TEST;
-                } else if (combined && (page == CARPLAY || page == WIRED)) {
+                } else if (!wired && combined && (page == CARPLAY || page == WIRED)) {
                     if (!access("identity.tag", F_OK)) return 20;
                     page = NO_IDENTITY;
                 } else if (manage && page == action) page = action == ADD_CP ? ADD_NO : REMOVE_NO;
@@ -113,8 +113,8 @@ static int backup_menu(cam_t *cam, char *sd)
                 if (!combined) page = right;
                 else if (page == WLAN_TEST) page = right ? WIRED : WLAN_TEST;
                 else if (page == WIRED) page = right ? (manage ? action : WIRED) : WLAN_TEST;
-                else if (wired && page == action) page = right ? ANDROID : CARPLAY;
-                else if (wired && page == CARPLAY && right) page = action;
+                else if (wired && page == action) page = right ? ANDROID : 1;
+                else if (wired && page == 1 && right) page = action;
                 else if (wired && page == ANDROID && !right) page = action;
                 else if (manage && page == action) page = right ? action : WIRED;
                 else if (manage && (page == ADD_NO || page == ADD_YES)) page = right ? ADD_YES : ADD_NO;

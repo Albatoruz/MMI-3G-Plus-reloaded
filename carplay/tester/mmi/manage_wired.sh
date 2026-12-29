@@ -117,7 +117,6 @@ case "$action" in
     copy "$SD/bin/cp-view" "$stage/cp-view" "@VIEW@" 700 || fail "viewer"
     copy "$SD/bin/mmi-wired" "$stage/mmi-wired" "@WIRED@" 700 || fail "receiver"
     copy "$SD/fs0-pages.bin" "$stage/wait.bin" "@PAGES@" 600 || fail "pages"
-    copy "$SD/install-card/files/program/aa-sound" "$stage/aa-sound" "@SOUND@" 700 || fail "sound"
     copy "$SD/install-card/files/program/aa-mic" "$stage/aa-mic" "@MIC@" 700 || fail "microphone"
     copy "$SD/installed.sh" "$stage/installed.sh" "@START@" 700 || fail "launcher"
     for f in MFI/certificate.p7b MFI/identity.pk8 display.conf; do
@@ -146,7 +145,14 @@ case "$action" in
         [ "$(sum "$source")" = "$stock" ] || source=$SD/carplay-backup/lsd.sh
         [ "$(sum "$source")" = "$stock" ] || fail "no verified factory startup"
         cat "$source" "$SD/boot-hook.sh" > "$tmp/expected" || fail "cannot verify installed startup"
-        [ "$(sum "$tmp/expected")" = "$current" ] || fail "unknown startup, use original install card"
+        if [ "$(sum "$tmp/expected")" != "$current" ]; then
+            # The first wired installer pinned a different installed.sh.
+            # Only accept its exact hook, appended to verified factory startup.
+            sed 's/@START@/1972191080 1736/' "$SD/boot-hook.sh" > "$tmp/previous" || fail "previous hook"
+            [ "$(sum "$tmp/previous")" = "1752243188 484" ] || fail "unknown startup, use original install card"
+            cat "$source" "$tmp/previous" > "$tmp/expected" || fail "previous startup"
+            [ "$(sum "$tmp/expected")" = "$current" ] || fail "unknown startup, use original install card"
+        fi
         write_flash
         copy "$source" "$next" "$stock" 755 || fail "stage original"
         [ "$(sum "$start")" = "$current" ] && mv "$next" "$start" || fail "restore startup"

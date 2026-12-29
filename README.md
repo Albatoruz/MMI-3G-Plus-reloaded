@@ -1,6 +1,6 @@
 # MMI 3G+ reloaded (Beta)
 
-> **Looking for CarPlay?** See [Wired CarPlay](#wired-carplay) or jump to [Build the CarPlay SD card](#build-the-carplay-sd-card). The Android Auto installation instructions and compatibility reports below apply to Android Auto.
+> **Wired CarPlay supports only `HN+R_EU_AU_P0358`.** See [Wired CarPlay](#wired-carplay) or jump to [Build the CarPlay SD card](#build-the-carplay-sd-card). The Android Auto installation instructions and compatibility reports below apply to Android Auto.
 
 > **Beta: a lot of work is still to do.** Expect bugs.
 
@@ -88,7 +88,7 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 - **Dropouts over USB:** the connection sometimes breaks while driving. Sometimes Android Auto comes back by itself, sometimes the phone has to be plugged in again
 - **Waze voice:** sometimes it sounded low quality or came late; v0.5.6 has a fix, still to be confirmed over more drives
 - **Some cars react more slowly to the buttons** than our test car: v0.5.6 logs every step of a key, so a log from such a car shows where the time goes ([TESTERS.md](docs/TESTERS.md#the-detailed-button-log))
-- See [Wired CarPlay](#wired-carplay) for the combined SD menu and in-car results. The [standalone test card](docs/TEMPORARY-CARPLAY.md) is a separate build.
+- See [Wired CarPlay](#wired-carplay) for the combined SD menu and in-car results.
 - **Not tried yet:** inserting the install card from the SD card in a car (on the second car the same card was started over SSH), other software versions, other models
 
 ## The plan
@@ -102,39 +102,26 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 
 ## Wired CarPlay
 
-**Experimental, for parked tests only.** The combined SD card offers two
-ways to run wired CarPlay through an AMI-to-USB adapter. **Launch CarPlay
-from SD** runs the existing RAM-only prototype without changing Audi startup.
-**Install CarPlay** adds a persistent launcher and stores the app on the media
-disk. Installation changes the MMI startup script. Neither mode replaces the
-DSP or supports wireless CarPlay.
+**Only Audi MMI 3G Plus firmware `HN+R_EU_AU_P0358` is supported for wired CarPlay.**
+Check the software version on the MMI before installing. The Android Auto
+compatibility reports above do not apply to CarPlay. The installer checks the
+9411 platform marker and the exact startup and menu files from the inspected
+unit. A matching version label alone does not guarantee those files match.
 
-The following in-car observations are from the temporary version. The
-installer has only been exercised on a simulated head unit with copies of
-the saved firmware files. Boot behavior, the shortcut, camera priority and
-removal still need confirmation on hardware.
+**Experimental, for parked tests only.** The SD card installs the wired app
+on the media disk and changes Audi startup. It no longer launches a live
+session from SD. Use an AMI-to-USB adapter and a data cable. The app leaves
+the DSP unchanged. Wireless CarPlay is unsupported.
 
-### Current in-car results
-
-- **Video works.** The 800×480 picture and icon size looked good with `mm=170x101`.
-- **Waze works over wired CarPlay.** The CarPlay interface generally feels laggy,
-  including when using Waze.
-- **The MMI buttons and knob do not control CarPlay.** Audi may still respond to them.
-- **CarPlay audio does not play through the car speakers.** The audio helper started,
-  but the tester heard no sound.
-- **One session stopped unexpectedly.** The cause remains unknown.
-
-### What it needs for everyday use
-
-The SD prototype stages the programs and menu pages in RAM. The installed
-version reads them from disk, with a small copy of the input listener in RAM.
-Both still use CPU and RAM for software video decoding. The effect on lag is
-unmeasured. Fixing controls and audio, profiling playback and investigating
-unexpected exits remain open.
+The earlier RAM prototype displayed Waze and 800×480 video in the car with
+`mm=170x101`. It was laggy, controls and audio did not work, and one session
+stopped unexpectedly. The installed build has only been tested in simulation.
+It still decodes video in software. Boot behavior, controls, sound, camera
+priority and removal need confirmation on hardware.
 
 ### Install and remove wired CarPlay
 
-**Before installing**, test the SD launch first. Make a separate FAT32
+**Before installing**, make a separate FAT32
 recovery card by extracting **`out/carplay-recovery.zip`** from the same
 build to its root. Alternatively copy the contents of `carplay-recovery/`
 from the main card. Keep it out of the MMI until you need to uninstall.
@@ -173,28 +160,30 @@ Audi startup first and preserves unrecognized disk files.
 
 ### Run a session
 
-1. Park and wait for the MMI to finish starting. Stop any other projection session.
-   Use a prepared test card with your own authorized CarPlay identity in `MFI/`.
-   Keep the card private. The package excludes the certificate and private key.
-2. Insert the card and choose **Launch CarPlay from SD**. **Install Android Auto** runs the
-   original permanent installer. **Extract FS0** saves a flash image to the card.
-   Neither is required for CarPlay. **Close** returns to Audi.
-3. Connect an unlocked iPhone through the AMI adapter with a USB data cable.
-   Accept the trust and CarPlay prompts if requested. Avoid pressing buttons
-   that could confirm unseen prompts in the underlying Audi menu.
-4. Try MENU to exit or disconnect the iPhone. The session ends automatically after ten minutes.
-   Leave the card inserted until Audi returns. Check the stock menu and reversing
-   camera before driving.
+After installation and restart, wait one minute. Hold BACK for 2–6 seconds
+and release. Plug the unlocked iPhone into AMI USB and accept any trust and
+CarPlay prompts. Test while parked with the volume low. Audi may still act
+on button presses underneath the projection.
 
-The launcher verifies the temporary programs and copies them into
-`/fs/tmpfs/mmi-cp-test`. The working identity and pairing files live there during
-the session. Normal exit removes this directory. The SD card retains `carplay.log`
-and `status.txt`. The iPhone may remember the trust decision.
+| Control | Intended action |
+|---|---|
+| Turn or press the main knob | Move focus or select |
+| BACK | Go back |
+| NAV/MAP | Request the phone’s navigation app |
+| Upper left / lower left soft key | Home / play or pause |
+| Track buttons | Next or previous track |
+| MENU, RADIO, MEDIA, TEL or CAR | Exit projection |
+
+Playback uses Audi’s io-media player with up to one second of mono audio
+buffered per clip in RAM. Expect delay and possible gaps, especially with
+music. Playback may temporarily replace radio or Bluetooth audio. Check
+that Audi audio returns after disconnecting. The session ends after ten
+minutes. Verify the stock menu and reversing camera before driving.
 
 ### Display size and icon scaling
 
 The current test card uses **170 × 101 mm (17 × 10.1 cm)**. Set one line in
-`display.conf` at the root of the SD card and relaunch CarPlay to apply it.
+`display.conf` at the root of the SD card before installing. Reinstall to apply changes.
 
 ```ini
 mm=170x101
@@ -234,11 +223,10 @@ projection. The renderer currently supports only 800×480.
   tests simulate the audio devices. Microphone and camera handoff still need
   in-car verification.
 
-If the starting screen stays up, check `carplay.log` for the display mode,
-advertised millimetres, H.264 headers, first video payload, slices and drawn frames.
-Headers alone do not confirm a picture. The viewer requests a key frame and
-times out after 25 seconds without a picture following the first video packet.
-Look for `screen: first picture shown` in `status.txt` to confirm the layer appeared.
+The installer reports its result in `status.txt` on the SD card. The running
+app keeps the session trace in `/fs/tmpfs/mmi-cp-watch/carplay.log` until
+the next session or restart. A playback request in the trace cannot confirm
+that the speakers produced sound.
 
 ### Build the CarPlay SD card
 
@@ -260,7 +248,7 @@ cd MMI-3G-Plus-reloaded
 
 Download the original `install-card-v0.5.6-beta.zip` from
 [Albatoruz’s v0.5.6-beta release](https://github.com/Albatoruz/MMI-3G-Plus-reloaded/releases/tag/v0.5.6-beta).
-Keep it unchanged. The build verifies the installer and reuses its audio helpers.
+Keep it unchanged. The build verifies the installer and reuses its microphone helper.
 An unchanged extracted `install-card` directory also works.
 
 #### 2. Build the SD card ZIP
@@ -291,15 +279,13 @@ or flash images. Safely eject the card.
 
 #### 4. Choose a menu option
 
-If App Connect is installed, disable Android Auto in Setup and restart the
-MMI before testing. Insert the card in SD1 while parked. Rotate and press
+Remove App Connect before installing CarPlay. Insert the card in SD1 while parked. Rotate and press
 the knob in the SD menu. See [Run a session](#run-a-session) for the phone steps.
 
 | Menu option | Effect |
 |---|---|
 | **Close** | Default selection. Return to Audi. |
 | **Extract FS0** | Save a private flash image to the card. Optional for CarPlay. |
-| **Launch CarPlay from SD** | Run the wired prototype in RAM. Choose this for the first test. |
 | **Install CarPlay** / **Remove CarPlay** | Confirm a persistent install or restore Audi startup. |
 | **Install Android Auto** | Start the separate permanent Android Auto installer. |
 
@@ -331,7 +317,7 @@ Releases, the changelog and bug reports stay here on GitHub. Please report bugs 
 ## Contents
 | Folder | What |
 |---|---|
-| [`carplay/native`](carplay/native) | RAM viewer, H.264 decoder integration, display detection, controls and audio |
+| [`carplay/native`](carplay/native) | Installed viewer, H.264 decoder integration, display detection, controls and audio |
 | [`carplay/tester`](carplay/tester) | SD menu, launcher scripts, packaging and host tests |
 | [`carplay/patches`](carplay/patches) | Wired receiver changes applied to the BMW submodule during the build |
 | `android-auto/native` | the Android Auto program (C, for the PC and for the MMI's QNX 6.3.2) |

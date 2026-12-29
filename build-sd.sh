@@ -87,7 +87,9 @@ with ZipFile(archive, "w", ZIP_DEFLATED) as z:
 with ZipFile(archive) as z:
     names = set(z.namelist())
     required = {"copie_scr.sh", "run.sh", "bin/cp-view", "bin/mmi-wired",
-                "display.conf", "install-card/run.sh", "carplay.sh", "session.sh"}
+                "display.conf", "install-card/run.sh"}
+    if names & {"carplay.sh", "session.sh"}:
+        sys.exit("Unexpected temporary launcher")
     required.update({"boot-hook.sh", "installed.sh", "carplay_disk.sh",
                      "carplay-recovery/run.sh", "carplay-recovery/copie_scr.sh",
                      "carplay-recovery/boot-hook.sh", "carplay-recovery/carplay_disk.sh"})

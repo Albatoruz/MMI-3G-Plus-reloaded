@@ -16,7 +16,6 @@ valid() {
     [ "$(cat "$D/owner")" = MMI-wired-v1 ] &&
     [ "$(sum "$D/cp-view")" = "@VIEW@" ] &&
     [ "$(sum "$D/mmi-wired")" = "@WIRED@" ] &&
-    [ "$(sum "$D/aa-sound")" = "@SOUND@" ] &&
     [ "$(sum "$D/aa-mic")" = "@MIC@" ] &&
     [ "$(sum "$D/wait.bin")" = "@PAGES@" ] &&
     [ -s "$D/MFI/certificate.p7b" ] && [ -s "$D/MFI/identity.pk8" ]
@@ -34,7 +33,7 @@ while [ -f "$D/owner" ] && ./waiter --wait-back; do
         cd "$session" || exit 1
         trap 'cd /; rm -rf "$session"' 0
         mkdir state state/lockdown || exit 1
-        for f in MFI mmi-wired aa-sound aa-mic wait.bin; do
+        for f in MFI mmi-wired aa-mic wait.bin; do
             ln -s "$D/$f" "$f" || exit 1
         done
         echo "Installed wired session" > "$MMI_CP_TRACE"

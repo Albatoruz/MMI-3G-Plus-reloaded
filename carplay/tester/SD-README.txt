@@ -1,12 +1,14 @@
 If you bought this software, you have been scammed. It is non-commercial and free for everyone.
 
-Audi MMI 3G Plus 9411 | Experimental wired CarPlay | Parked testing only
+Audi MMI 3G Plus HN+R_EU_AU_P0358 only | Experimental wired CarPlay | Parked testing only
 
-Launch CarPlay from SD runs the temporary version. Test it first. Use an
+Check the firmware version before installing. Use an
 unlocked iPhone, an AMI USB adapter and a USB data cable. Supply your own
 authorized MFI/certificate.p7b and MFI/identity.pk8. Keep this card private.
 The working test display setting is mm=170x101 in display.conf.
-CarPlay audio and the MMI navigation controls are still experimental.
+Controls and sound need in-car verification. Start at low volume.
+Turn/press the knob to navigate/select. NAV requests maps. MENU exits.
+Audio may replace the radio during playback and may have gaps.
 The session ends after 10 minutes. Disconnect USB to leave projection.
 
 Installation changes Audi startup and stores the identity on the media disk.

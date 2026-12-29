@@ -1,4 +1,4 @@
-/* One temporary wired session, independent of App connect and its Java hooks.
+/* One wired session, independent of App connect and its Java hooks.
  * SD removal, MENU, camera activity or a lost input reader end this process. */
 #include <pthread.h>
 #include <stdarg.h>
@@ -52,7 +52,7 @@ static void report(const char *fmt, ...)
 static pthread_mutex_t input_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *keys[32];
 static unsigned head, tail;
-static int quit;
+static int quit, projecting;
 static void enqueue(const char *key)
 {
     if (tail - head < 32) keys[tail++ % 32] = key;
@@ -60,14 +60,22 @@ static void enqueue(const char *key)
 
 static void controls(const unsigned char *b, int n)
 {
-    static unsigned held;
+    static unsigned held, nav;
     unsigned press;
     int steps;
     if (n != 27 || b[14] != 1) return;
     pthread_mutex_lock(&input_mutex);
     press = b[1] & ~held;
     held = b[1];
-    if ((b[3] & 4) || (b[0] & 0x5b)) quit = 1;
+    if ((b[3] & 4) || (b[0] & (projecting ? 0x4b : 0x5b))) quit = 1;
+    if (projecting) {
+        if ((b[0] & 0x10) && !nav) enqueue("nav\n");
+        nav = b[0] & 0x10;
+        if (press & 2) enqueue("home\n");
+        if (press & 1) enqueue("next\n");
+        if (press & 8) enqueue("prev\n");
+        if (press & 4) enqueue("play\n");
+    }
     steps = (int)b[6] - b[7];
     if (steps >= -16 && steps <= 16) {
         while (steps > 0) { enqueue("right\n"); --steps; }
@@ -185,7 +193,7 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
         }
 #endif
         if (fbs_want_key() && projection_send(p, "refresh\n", 8)) return 1;
-        if (speaker.pid > 0 && now - speaker.last > 1500000ULL) audio_stop(&speaker);
+        if (speaker.pid > 0 && now - speaker.last > 2500000ULL) audio_stop(&speaker);
         if (capturing) {
             ssize_t n = read(source, block+have, sizeof block-have);
             if (n>0) have+=n;
@@ -259,6 +267,10 @@ int main(int argc, char **argv)
     int rc = 1;
     const char *args[] = {"./mmi-wired", "MFI", "state", "silent", NULL};
     report("If you bought this software, you have been scammed. It is non-commercial and free for everyone.");
+#ifdef CP_IOM
+    if (argc == 2 && !strcmp(argv[1], "--speaker")) return cp_speaker();
+    viewer_path = argv[0];
+#endif
     if (argc == 2 && !strcmp(argv[1], "--wait-back")) return wait_for_back();
     if (argc == 2 && !strcmp(argv[1], "--copy-fs0")) return copy_flash();
     int h4 = (argc==6 || argc==8) && !strcmp(argv[2],"--h4");
@@ -312,7 +324,11 @@ int main(int argc, char **argv)
         milestone("Waiting screen shown");
     }
     if (getenv("MMI_DISK_RECEIVER")) args[0] = "/mnt/mediadisk/mmi-carplay/mmi-wired";
-    wired_audio = !h4 && getenv("MMI_AMI_VIEW") && !access("./aa-sound",X_OK);
+    projecting = !h4;
+    wired_audio = projecting && getenv("MMI_AMI_VIEW");
+#ifndef CP_IOM
+    wired_audio = wired_audio && !access("./aa-sound",X_OK);
+#endif
     if (wired_audio && !access("./aa-mic",X_OK)) args[3]="mic";
     if (projection_start_fd(&p, h4 ? wireless : args, controller)) { fbs_close(); return 1; }
     /* Only open the input channel after spawn. No child inherits the reader. */

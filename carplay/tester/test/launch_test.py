@@ -64,16 +64,20 @@ with tempfile.TemporaryDirectory() as work:
                     *sorted((shared/"swdec").glob("*.c")),native/"test/temporary_platform.c",
                     "-Wl,--wrap=open","-o",wd/"viewer"],check=True)
     with zipfile.ZipFile(sys.argv[1]) as z:
+        assert {"carplay.sh", "session.sh"}.isdisjoint(z.namelist())
+        assert b"carplay.sh" not in z.read("run.sh")
+        assert b"--speaker" in z.read("bin/cp-view")
+        assert b"maps:" in z.read("bin/mmi-wired")
         (wd/"fs0-pages.bin").write_bytes(z.read("fs0-pages.bin"))
     for name in ("manage.tag","combined.tag","fs0-backup.tag","identity.tag"):
         (wd/name).touch()
     run(wd,"--wait-back",[],0)
     print("PASS short BACK ignored and deliberate BACK release accepted")
-    for inputs, expected in [(["ok"],0),([2,"ok"],20),([3,"ok","ok","back"],0),
-                             ([3,"ok",1,"ok"],23),([4,"ok",1,"ok"],21)]:
+    for inputs, expected in [(["ok"],0),([1,"ok"],22),([2,"ok","ok","back"],0),
+                             ([2,"ok",1,"ok"],23),([3,"ok",1,"ok"],21)]:
         run(wd,"fs0-pages.bin",inputs,expected)
     (wd/"identity.tag").unlink()
-    run(wd,"fs0-pages.bin",[3,"ok",1,"ok","back"],0)
+    run(wd,"fs0-pages.bin",[2,"ok",1,"ok","back"],0)
     (wd/"installed.tag").touch()
-    run(wd,"fs0-pages.bin",[3,"ok",1,"ok"],24)
-    print("PASS SD launch, cancel, install, Android Auto, missing identity and removal")
+    run(wd,"fs0-pages.bin",[2,"ok",1,"ok"],24)
+    print("PASS extraction, cancel, install, Android Auto, missing identity and removal")
