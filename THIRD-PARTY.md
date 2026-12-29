@@ -2,6 +2,9 @@
 
 | Part | From | Licence |
 |---|---|---|
+| Temporary SD launch design and control message layout | [rivit98/audi-MMI-tools](https://github.com/rivit98/audi-MMI-tools/tree/5d0ec19), SD runner and buttons documentation | Reference only. No source copied. |
+| Optional external wired receiver, built separately | bmw-cic-mmi, `cpl/mmi` and `cpl/src` | GPLv3, see the receiver repository for dependency licences |
+| Temporary wired viewer, portable AVC decoder and header parser | bmw-cic-mmi, `com/c64avc/src` and `cpl/src/cic/dsp_h264.c` | GPLv3, see `com/c64avc/LICENSE` and `cpl/LICENSE` |
 | `android-auto/native/swdec` (h264bsd; changed for speed, `fast.c` added) | [oneam/h264bsd](https://github.com/oneam/h264bsd), Android Open Source Project | Apache 2.0 / MIT, see `LICENSE.md` there |
 | `native/usb_qnx.c`, layout of `native/aa.h`, `native/aa_mbedtls_config.h`, `pc/aa_proto.py` | BMW CIC Android Auto project | [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) |
 | `tools/extract_qnx632_win.py` | follows the extractor of qnx632-openssh, Copyright (c) 2026 chundla | BSD 2-Clause |

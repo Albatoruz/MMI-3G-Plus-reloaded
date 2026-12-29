@@ -6,6 +6,10 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include "lmfb.h"
+#ifdef AMI_AVC
+#include <stdlib.h>
+#include "ami_display.h"
+#endif
 
 #define LM_REGISTER   ((int)0xc0140500)     /* { id, w, h, flags, result } */
 #define LM_UNREGISTER ((int)0x80040501)     /* { id } */
@@ -66,14 +70,23 @@ int lmfb_open(lmfb_t *f, int id, int w, int h, unsigned flags)
     surf_free = dlsym(f->lib, "gf_surface_free");
     if (!dev_attach || !dev_detach || !surf_attach || !surf_info || !surf_free) return fail(f, "libgf functions", 0);
     if ((e = dev_attach(&f->dev, NULL, info)) != 0) { f->dev = 0; return fail(f, "graphics device", e); }
+#ifdef AMI_AVC
+    if (getenv("MMI_AMI_VIEW")) {
+        ami_query_primary(dlsym(f->lib,"gf_display_query"), f->dev, &f->display_w, &f->display_h);
+        if (f->display_w && (f->display_w != w || f->display_h != h))
+            return fail(f, "unsupported display mode", EINVAL);
+    }
+#endif
     m[0] = id; m[1] = w; m[2] = h; m[3] = flags; m[4] = 0;
     e = lm(LM_REGISTER, m, sizeof m);
+#ifndef MMI_TEMPORARY
     if (e == EINVAL) {                          /* left over from an aa-hu that crashed or was killed (seen 2026-12-23): the number is ours alone */
         unsigned old = id;
         lm(LM_UNREGISTER, &old, sizeof old);
         m[0] = id; m[1] = w; m[2] = h; m[3] = flags; m[4] = 0;
         e = lm(LM_REGISTER, m, sizeof m);
     }
+#endif
     if (e != EOK) return fail(f, "register layer", e);
     f->registered = 1;
     return fetch(f);

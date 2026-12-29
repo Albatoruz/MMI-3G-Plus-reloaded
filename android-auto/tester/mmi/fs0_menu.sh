@@ -1,0 +1,106 @@
+#!/bin/ksh
+# SD menu. Disk changes require explicit confirmation.
+original_mask=$(umask)
+umask 077
+SD=$1
+case "$SD" in /*) ;; *) exit 1 ;; esac
+RAM=/fs/tmpfs
+R=$RAM/mmi-fs0
+status() { echo "$*" > "$SD/status.txt" 2>/dev/null || :; }
+fail() { status "STOPPED: $*"; exit 1; }
+[ -f "$SD/bin/cp-view" ] || exit 1
+[ -f /etc/pci-3g_9411.cfg ] || fail "requires MMI 3G Plus 9411"
+mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
+if [ -f /mnt/efs-system/mmi3gplus/enabled ]; then
+    [ -f "$SD/ami-wired.tag" ] && [ -f /mnt/efs-persist/mmi3gplus/aa-disabled ] ||
+        fail "App connect already installed. Switch Android Auto off in Setup and restart MMI."
+    running=$(pidin -F "%n" 2>/dev/null) || fail "cannot check USB ownership"
+    [ -n "$running" ] || fail "missing process list"
+    if echo "$running" | grep -e 'aa-hu' -e 'mmi-wired' >/dev/null; then
+        fail "USB projection already running"
+    fi
+fi
+mkdir "$R" || fail "another session or stale RAM directory"
+clear_filter() {
+    [ -f "$R/pf.owned" ] || return 0
+    (cd "$R" && /bin/ksh ./wlan_filter.sh close >> wireless.log 2>&1)
+}
+trap 'clear_filter && rm -rf "$R"' 0
+trap 'exit 1' 1 2 15
+cd "$R" || fail "cannot enter RAM"
+[ -f "$SD/fs0-backup.tag" ] || fail "missing backup marker"
+sum_file() {
+    set -- $(cksum < "$1")
+    [ -n "$2" ] && echo "$1 $2"
+}
+stage() {
+    cp "$SD/$1" "$2" || fail "copy $1"
+    got=$(sum_file "$2") || fail "checksum $1"
+    [ "$got" = "$3" ] || fail "bad copy of $1"
+}
+stage bin/cp-view cp-view "@VIEW@"
+stage extract.sh extract.sh "@COPY@"
+stage fs0-pages.bin fs0-pages.bin "@PAGES@"
+chmod 700 cp-view || fail "RAM executable"
+if [ -n "@PROBE@" ]; then
+    stage wlan_filter.sh wlan_filter.sh "@FILTER@"
+    stage bin/wlan-probe wlan-probe "@PROBE@"
+    chmod 700 wlan-probe || fail "WLAN probe"
+fi
+unset MMI_DISK_PROBE MMI_DISK_RECEIVER
+if [ -n "@MANAGE@" ] && [ -f "$SD/combined-menu.tag" ]; then
+    stage carplay_disk.sh disk.sh "@MANAGE@"
+    echo manage > manage.tag || fail "RAM marker"
+    if [ -f /mnt/mediadisk/mmi-carplay/owner ]; then
+        echo installed > installed.tag || fail "RAM marker"
+        if /bin/ksh ./disk.sh "$SD" check; then
+            export MMI_DISK_PROBE=1 MMI_DISK_RECEIVER=1
+        fi
+    fi
+fi
+export MMI_BACKUP_SD="$SD"
+if [ -f "$SD/combined-menu.tag" ]; then
+    echo combined > combined.tag || fail "RAM marker"
+    if [ -s "$SD/MFI/certificate.p7b" ] && [ -s "$SD/MFI/identity.pk8" ]; then
+        echo ready > identity.tag || fail "RAM marker"
+    fi
+fi
+status "Opening menu. No new backup confirmed."
+./cp-view fs0-pages.bin
+rc=$?
+if ! clear_filter; then
+    cp wireless.log "$SD/wireless.log" 2>/dev/null
+    fail "Temporary WLAN rule cleanup failed. Restart MMI."
+fi
+if [ -f wireless.log ] && [ -f "$SD/combined-menu.tag" ]; then
+    if [ -s "$SD/wireless.log" ]; then
+        cp "$SD/wireless.log" "$SD/wireless-previous.log" || fail "archiving WLAN log"
+    fi
+    cp wireless.log "$SD/wireless.log" || fail "saving wireless.log"
+fi
+if [ "$rc" = 22 ]; then
+    status "Menu closed. Preparing flash copy."
+    sleep 2
+    /bin/ksh ./extract.sh "$SD" "$R/cp-view"
+    exit $?
+fi
+[ -f combined.tag ] && [ -f "$SD/combined-menu.tag" ] || exit "$rc"
+case "$rc" in
+    23|24) [ -f manage.tag ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ] || fail "installer"
+        /bin/ksh ./disk.sh "$SD" "$rc"
+        exit $? ;;
+    20) dir=$SD; entry=carplay.sh; expected="@CPENTRY@" ;;
+    21) [ ! -f /mnt/efs-system/mmi3gplus/enabled ] || fail "App connect already installed"
+        dir=$SD/install-card; entry=run.sh; expected="@AAENTRY@"
+        [ "$(sum_file "$dir/common.sh")" = "@COMMON@" ] || fail "Android Auto common.sh"
+        [ "$(sum_file "$dir/files/manifest.txt")" = "@MANIFEST@" ] || fail "Android Auto manifest" ;;
+    *) exit "$rc" ;;
+esac
+[ -n "$expected" ] && [ "$(sum_file "$dir/$entry")" = "$expected" ] || fail "invalid launcher"
+cd "$dir" || fail "missing folder"
+rm -rf "$R"
+trap - 0 1 2 15
+unset MMI_BACKUP_SD
+umask "$original_mask"
+status "Starting $entry in $dir"
+exec /bin/ksh "$dir/$entry" "$dir"

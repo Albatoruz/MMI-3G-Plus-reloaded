@@ -1,0 +1,45 @@
+"""Simulate the SD launcher using harmless shell stubs. Never run the installer."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+from make_card import cksum, script
+
+with tempfile.TemporaryDirectory() as tmp:
+    sd = Path(tmp)
+    ram = sd / "ram"
+    ram.mkdir()
+    for name in ("combined-menu.tag", "fs0-backup.tag", "marker"):
+        (sd / name).touch()
+    for mode in ("close", "cp", "aa", "corrupt", "copy"):
+        rc = {"close": 0, "cp": 20, "aa": 21, "corrupt": 21, "copy": 22}[mode]
+        sums = {"MANAGE": "", "PROBE": "", "FILTER": ""}
+        for key, name in dict(VIEW="bin/cp-view", COPY="extract.sh", PAGES="fs0-pages.bin",
+                              CPENTRY="carplay.sh", AAENTRY="install-card/run.sh",
+                              COMMON="install-card/common.sh", MANIFEST="install-card/files/manifest.txt").items():
+            f = sd / name
+            f.parent.mkdir(exist_ok=True, parents=True)
+            data = f"#!/bin/sh\nexit {rc}\n" if key == "VIEW" else 'echo "$1" > "$1/result"\n'
+            if key == "COPY":
+                data = 'test -x "$2" && echo "$1" > "$1/result"\n'
+            f.write_text(data)
+            sums[key] = cksum(f.read_bytes())
+        if mode == "corrupt":
+            (sd / "install-card/common.sh").write_text("bad")
+        run = script("fs0_menu.sh", sums).decode().replace("mount |", "echo 'test /fs/tmpfs tmpfs' |")
+        run = run.replace("/fs/tmpfs", str(ram)).replace("/etc/pci-3g_9411.cfg", str(sd / "marker"))
+        run = run.replace("/bin/ksh", "/bin/sh").replace("/mnt/efs-system", str(sd))
+        (sd / "run.sh").write_text(run)
+        result = subprocess.run(["sh", sd / "run.sh", sd])
+        assert result.returncode == int(mode == "corrupt")
+        assert not list(ram.iterdir())
+        for folder in (sd, sd / "install-card"):
+            output = folder / "result"
+            assert output.exists() == (mode in ("cp", "copy") if folder == sd else mode == "aa")
+            if output.exists():
+                assert output.read_text().strip() == str(folder)
+                output.unlink()
+        print("PASS", mode)

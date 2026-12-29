@@ -4,6 +4,10 @@
 void fbs_boost(int ms);                             /* before fbs_open: ms of every 100 at higher priority, 0 = off */
 int  fbs_open(void (*log)(const char *, ...));      /* once; shows nothing yet. 0 = ok */
 void fbs_session(void);                             /* a new stream starts */
+#ifdef AMI_AVC
+unsigned fbs_draws(void);
+void fbs_planar(const unsigned char *pic, const unsigned char *rows, int full_range);
+#endif
 void fbs_push(unsigned char *d, int n);             /* one or more whole NAL units; changed in place. Shows the layer with the first picture */
 int  fbs_want_key(void);                            /* 1 = ask the phone for a full picture (not more than every 2 s) */
 void fbs_allow(int on);                             /* 0 = App-Connect is closed: pictures do not come to the front by themselves */
