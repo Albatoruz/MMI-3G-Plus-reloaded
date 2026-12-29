@@ -1,0 +1,44 @@
+#!/bin/ksh
+# Copied into private RAM by the startup hook. Never write to the media disk.
+umask 077
+ulimit -c 0 2>/dev/null
+D=/mnt/mediadisk/mmi-carplay-wired
+R=/fs/tmpfs/mmi-cp-watch
+session=/fs/tmpfs/mmi-cp-test
+[ "$PWD" = "$R" ] || exit 1
+sum() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    set -- $(cksum < "$1")
+    [ -n "$2" ] && echo "$1 $2"
+}
+valid() {
+    [ ! -L "$D" ] && [ ! -L "$D/MFI" ] &&
+    [ "$(cat "$D/owner")" = MMI-wired-v1 ] &&
+    [ "$(sum "$D/cp-view")" = "@VIEW@" ] &&
+    [ "$(sum "$D/mmi-wired")" = "@WIRED@" ] &&
+    [ "$(sum "$D/aa-sound")" = "@SOUND@" ] &&
+    [ "$(sum "$D/aa-mic")" = "@MIC@" ] &&
+    [ "$(sum "$D/wait.bin")" = "@PAGES@" ] &&
+    [ -s "$D/MFI/certificate.p7b" ] && [ -s "$D/MFI/identity.pk8" ]
+}
+valid || exit 1
+# Run only the input listener from RAM, so it never pins the disk during removal.
+cp "$D/cp-view" waiter && chmod 700 waiter && [ "$(sum waiter)" = "@VIEW@" ] || exit 1
+unset MMI_DISK_RECEIVER MMI_CP_MIC MMI_BACKUP_SD
+export MMI_AMI_VIEW=1 MMI_CP_DISPLAY="$D/display.conf" MMI_CP_TRACE="$R/carplay.log"
+while [ -f "$D/owner" ] && ./waiter --wait-back; do
+    [ ! -d /fs/tmpfs/mmi-cp-install ] && [ ! -d /fs/tmpfs/mmi-fs0 ] && [ ! -f /mnt/efs-system/mmi3gplus/enabled ] || continue
+    valid || exit 1
+    mkdir "$session" || continue
+    (
+        cd "$session" || exit 1
+        trap 'cd /; rm -rf "$session"' 0
+        mkdir state state/lockdown || exit 1
+        for f in MFI mmi-wired aa-sound aa-mic wait.bin; do
+            ln -s "$D/$f" "$f" || exit 1
+        done
+        echo "Installed wired session" > "$MMI_CP_TRACE"
+        "$D/cp-view" "$D/owner" </dev/null >/dev/null 2>&1
+    )
+    sleep 1
+done

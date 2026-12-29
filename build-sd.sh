@@ -67,6 +67,7 @@ sh carplay/native/build_temporary.sh "$work/view"
 echo "Packaging SD card"
 python3 carplay/tester/make_sd_menu.py "$work/view/cp-view" \
     "$work/receiver/mmi-wired" "$installer" "$work/card"
+cp carplay/tester/SD-README.txt "$work/card/README.txt"
 echo 'mm=170x101' > "$work/card/display.conf"
 python3 - "$work" <<'PY'
 import sys
@@ -87,8 +88,21 @@ with ZipFile(archive) as z:
     names = set(z.namelist())
     required = {"copie_scr.sh", "run.sh", "bin/cp-view", "bin/mmi-wired",
                 "display.conf", "install-card/run.sh", "carplay.sh", "session.sh"}
+    required.update({"boot-hook.sh", "installed.sh", "carplay_disk.sh",
+                     "carplay-recovery/run.sh", "carplay-recovery/copie_scr.sh",
+                     "carplay-recovery/boot-hook.sh", "carplay-recovery/carplay_disk.sh"})
     if z.testzip() or required - names or {n for n in names if n.startswith("MFI/")} != {"MFI/README.txt"}:
         sys.exit("SD archive verification failed")
+# Keep a separate, matching restore ZIP even if the primary card is lost.
+restore = work / "carplay-recovery.zip"
+with ZipFile(restore, "w", ZIP_DEFLATED) as z:
+    for name in ("run.sh", "copie_scr.sh", "boot-hook.sh", "carplay_disk.sh"):
+        z.write(card / "carplay-recovery" / name, name)
+with ZipFile(restore) as z:
+    if z.testzip():
+        sys.exit("CarPlay recovery ZIP verification failed")
+restore.replace("out/carplay-recovery.zip")
 archive.replace("out/ami-sd-menu.zip")
 PY
 echo "Ready: $root/out/ami-sd-menu.zip"
+echo "Separate removal card: $root/out/carplay-recovery.zip"

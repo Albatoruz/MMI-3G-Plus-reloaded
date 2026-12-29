@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 import zipfile
 
-from card_common import cksum, script
+from card_common import autorun, cksum, script
 from make_fs0_menu import pages
 from make_temporary import package, program
 
@@ -26,6 +26,27 @@ def stock_digest(root):
             digest.update(path.relative_to(root).as_posix().encode() + b"\0" +
                           hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def wired_installer(card, sums, receiver, audio):
+    checks = dict(VIEW=sums["VIEW"], PAGES=sums["PAGES"], WIRED=cksum(receiver),
+                  SOUND=cksum(audio[0]), MIC=cksum(audio[1]))
+    start = script("installed.sh", checks)
+    checks["START"] = cksum(start)
+    hook = script("boot-hook.sh", checks)
+    checks["HOOK"] = cksum(hook)
+    manage = script("manage_wired.sh", checks)
+    sums["MANAGE"] = cksum(manage)
+    (card / "installed.sh").write_bytes(start)
+    (card / "boot-hook.sh").write_bytes(hook)
+    (card / "carplay_disk.sh").write_bytes(manage)
+    # Copy this directory's contents to a separate blank card for recovery.
+    recovery = card / "carplay-recovery"
+    recovery.mkdir()
+    (recovery / "copie_scr.sh").write_bytes(autorun(script("launcher.sh", {})))
+    (recovery / "boot-hook.sh").write_bytes(hook)
+    (recovery / "carplay_disk.sh").write_bytes(manage)
+    (recovery / "run.sh").write_bytes(script("recover_wired.sh", sums))
 
 
 def build(view, wired, installer, card, probe=None, wireless=None):
@@ -72,6 +93,8 @@ def build(view, wired, installer, card, probe=None, wireless=None):
         (card / "bin/wlan-probe").write_bytes(data)
         sums["PROBE"] = cksum(data)
     sums["MANAGE"] = ""
+    if not probe:
+        wired_installer(card, sums, receiver, audio)
     if wireless:
         if not probe:
             raise ValueError("CarPlay installation requires the WLAN helper")

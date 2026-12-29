@@ -22,7 +22,26 @@ def page(n, combined=False, wired=False):
     label(44, 30, "MMI  3G PLUS     /     SD MENU" if combined else "MMI  3G PLUS     /     SD BACKUP", 19, muted)
     d.rectangle((44, 74, 755, 76), accent)
     menu = combined and n in (0, 1, 13, 14)
-    if menu:
+    if wired and (menu or n in (25,26,31,32,33,34)):
+        installed = n in (26,31,32,33,34)
+        selected = {0:0,1:1,13:2,25:3,26:3,14:4,31:0,32:1,33:2,34:4}[n]
+        names = ("Close","Extract FS0","Launch CarPlay from SD",
+                 "Remove CarPlay" if installed else "Install CarPlay","Install Android Auto")
+        for i,name in enumerate(names):
+            y = 81 + i*53
+            d.rectangle((44,y,755,y+47), "#b52d29" if i==selected else "#243140")
+            label(68,y+6,name,25)
+        label(44,360,("Return to Audi","Save a private flash image on the card",
+              "Temporary wired session via AMI USB",
+              "Restore Audi startup and remove the app" if installed else "Start without SD by holding BACK",
+              "Separate permanent installer")[selected],20,muted)
+    elif wired and n in (19,20,21):
+        label(44,103,("CarPlay installed","CarPlay removed","CarPlay action failed")[n-19],34)
+        label(44,180,("Restart the MMI, then hold BACK for 2 seconds.",
+              "Audi startup restored. Restart the MMI.",
+              "Read status.txt on the card before retrying.")[n-19],22)
+        label(44,260,"Wait for the Audi menu before removing the card.",20,muted)
+    elif menu:
         for i, name in enumerate(("Close", "Extract FS0", "Launch CarPlay", "Install Android Auto")):
             y = 95 + i * 64
             d.rectangle((44, y, 755, y + 56), "#b52d29" if (0, 1, 13, 14)[i] == n else "#243140")
@@ -51,8 +70,12 @@ def page(n, combined=False, wired=False):
         remove = n >= 29
         label(44, 95, "Remove CarPlay?" if remove else "Install CarPlay?", 34)
         label(44, 152, "Keep power on and leave the SD card inserted.", 22)
-        label(44, 187, "Only the CarPlay folder is removed." if remove else
-              "Launch from SD. Wireless is still a connection test.", 21, muted)
+        if wired:
+            label(44, 187, "Restore Audi startup and delete the installed app." if remove else
+                  "Changes Audi startup. Copies your identity to disk.", 21, muted)
+        else:
+            label(44, 187, "Only the CarPlay folder is removed." if remove else
+                  "Launch from SD. Wireless is still a connection test.", 21, muted)
         for i, name in enumerate(("Cancel", "Confirm removal" if remove else "Confirm installation")):
             y = 230 + i * 68
             d.rectangle((44, y, 755, y + 58), "#b52d29" if i == (n-27)%2 else "#243140")
@@ -127,8 +150,8 @@ def page(n, combined=False, wired=False):
 
 def pages(combined=False, wired=False):
     if wired:
-        # Keep the viewer's page numbers without packaging wireless or installer screens.
-        return encode_pages(40, lambda n: page(0 if 19 <= n <= 34 else n, True, True))
+        # Reserve the original page numbers used by the wired viewer.
+        return encode_pages(40, lambda n: page(0 if 22 <= n <= 24 else n, True, True))
     return encode_pages(35 if combined else 13, lambda n: page(n, combined))
 
 

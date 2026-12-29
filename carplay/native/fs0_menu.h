@@ -50,10 +50,25 @@ static int backup_menu(cam_t *cam, char *sd)
     enum { ADD_CP = 25, REMOVE_CP, ADD_NO, ADD_YES, REMOVE_NO, REMOVE_YES };
     const int bluetooth = !combined && !access("bss-link", X_OK);
     const int manage = combined && !access("manage.tag", F_OK);
+    const int wired = manage && access("wlan-probe", X_OK);
     const int action = access("installed.tag", F_OK) ? ADD_CP : REMOVE_CP;
     char tag[512];
     if (strlen(sd) > 450) return 1;
     snprintf(tag, sizeof tag, "%s/fs0-backup.tag", sd);
+    if (wired && !access("result.tag", F_OK)) {
+        page = !access("failed.tag", F_OK) ? 21 : action == ADD_CP ? 19 : 20;
+        if (fbs_page(page)) return 1;
+        while (!stopping && aa_mono_us()-start < 7000000ULL) {
+            if (cam_poll(cam, (long)((aa_mono_us()-start)/1000), 0) < 0 || cam->up) {
+                fbs_cover(1);
+                break;
+            }
+            if (access(tag,F_OK) || fbs_rescued()) break;
+            fbs_tick();
+            usleep(50000);
+        }
+        return 0;
+    }
     for (;;) {
         const char *key = NULL;
         int leave;
@@ -83,9 +98,12 @@ static int backup_menu(cam_t *cam, char *sd)
                     if (!access("identity.tag", F_OK)) return 20;
                     page = NO_IDENTITY;
                 } else if (manage && page == action) page = action == ADD_CP ? ADD_NO : REMOVE_NO;
-                else if (manage && page == ADD_YES) return 23;
+                else if (manage && page == ADD_YES) {
+                    if (wired && access("identity.tag", F_OK)) page = NO_IDENTITY;
+                    else return 23;
+                }
                 else if (manage && page == REMOVE_YES) return 24;
-                else if (manage && (page == ADD_NO || page == REMOVE_NO)) page = WLAN_TEST;
+                else if (manage && (page == ADD_NO || page == REMOVE_NO)) page = wired ? 0 : WLAN_TEST;
                 else if (combined && page == ANDROID) page = CANCEL;
                 else if (combined && page == INSTALL) return 21;
                 else if (page == CANCEL || page == NO_IDENTITY) page = 0;
@@ -95,6 +113,9 @@ static int backup_menu(cam_t *cam, char *sd)
                 if (!combined) page = right;
                 else if (page == WLAN_TEST) page = right ? WIRED : WLAN_TEST;
                 else if (page == WIRED) page = right ? (manage ? action : WIRED) : WLAN_TEST;
+                else if (wired && page == action) page = right ? ANDROID : CARPLAY;
+                else if (wired && page == CARPLAY && right) page = action;
+                else if (wired && page == ANDROID && !right) page = action;
                 else if (manage && page == action) page = right ? action : WIRED;
                 else if (manage && (page == ADD_NO || page == ADD_YES)) page = right ? ADD_YES : ADD_NO;
                 else if (manage && (page == REMOVE_NO || page == REMOVE_YES)) page = right ? REMOVE_YES : REMOVE_NO;
@@ -107,6 +128,8 @@ static int backup_menu(cam_t *cam, char *sd)
         }
         if (page != drawn) {
             int display = page;
+            if (wired && action == REMOVE_CP && (page == 0 || page == 1 || page == CARPLAY || page == ANDROID))
+                display = page == 0 ? 31 : page == 1 ? 32 : page == CARPLAY ? 33 : 34;
             if (manage && (page == WLAN_TEST || page == WIRED))
                 display = (action == ADD_CP ? 31 : 33) + page - WLAN_TEST;
             if (fbs_page(display)) return 1;

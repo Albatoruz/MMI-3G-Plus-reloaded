@@ -102,10 +102,17 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 
 ## Wired CarPlay
 
-**This is a RAM-only proof of concept (PoC) for parked testing on an Audi MMI 3G Plus.**
-The combined SD card launches a wired CarPlay session through the AMI-to-USB adapter.
-It leaves the MMI startup files, internal disk, firmware and DSP unchanged. You launch
-it again from the card each time. Wireless CarPlay is outside the scope of this build.
+**Experimental, for parked tests only.** The combined SD card offers two
+ways to run wired CarPlay through an AMI-to-USB adapter. **Launch CarPlay
+from SD** runs the existing RAM-only prototype without changing Audi startup.
+**Install CarPlay** adds a persistent launcher and stores the app on the media
+disk. Installation changes the MMI startup script. Neither mode replaces the
+DSP or supports wireless CarPlay.
+
+The following in-car observations are from the temporary version. The
+installer has only been exercised on a simulated head unit with copies of
+the saved firmware files. Boot behavior, the shortcut, camera priority and
+removal still need confirmation on hardware.
 
 ### Current in-car results
 
@@ -119,23 +126,57 @@ it again from the card each time. Wireless CarPlay is outside the scope of this 
 
 ### What it needs for everyday use
 
-The prototype copies the CarPlay programs from the SD card into a RAM filesystem.
-Those copies share the MMI’s limited memory with Audi’s own software and the
-video decoder’s frame buffers. Memory pressure may contribute to the lag.
-The current logs do not measure free RAM or CPU load during playback.
+The SD prototype stages the programs and menu pages in RAM. The installed
+version reads them from disk, with a small copy of the input listener in RAM.
+Both still use CPU and RAM for software video decoding. The effect on lag is
+unmeasured. Fixing controls and audio, profiling playback and investigating
+unexpected exits remain open.
 
-A usable app still needs a CarPlay installer and uninstaller so it can launch
-from internal storage without staging the programs in RAM on every run.
-That would reduce temporary storage needs, but decoding video still takes RAM
-and CPU time. Further work includes measuring both during a Waze session,
-improving responsiveness, fixing controls and audio, and resolving unexpected exits.
+### Install and remove wired CarPlay
+
+**Before installing**, test the SD launch first. Make a separate FAT32
+recovery card by extracting **`out/carplay-recovery.zip`** from the same
+build to its root. Alternatively copy the contents of `carplay-recovery/`
+from the main card. Keep it out of the MMI until you need to uninstall.
+The recovery card automatically attempts removal on insertion. It requires a
+working SD script runner and cannot repair arbitrary firmware damage. Keep a
+full backup and a separate recovery plan. Do not interrupt power during writes.
+
+1. This installer accepts the inspected 9411 startup and menu file pair only.
+   It verifies `lsd.sh` and `lsd.jxe` by checksum. It refuses an existing App
+   Connect installation, an unknown startup file or an occupied destination.
+   The Android Auto installer remains separate. These installs cannot coexist.
+2. On the main SD card, set `display.conf` and supply your own authorized
+   identity in `MFI/`. **Installation copies the certificate and private key
+   onto the MMI media disk.** Remove the app before transferring the vehicle.
+3. With the car parked, choose **Install CarPlay**, then **Confirm installation**.
+   Cancel is selected first. Wait for the result and for Audi to return.
+   Check `status.txt` on the main card for the result. Keep the matching card
+   and its new `carplay-backup/lsd.sh` private.
+4. After success, remove the SD card and restart the MMI. Wait at least a
+   minute for the stock menu and disk. **Hold BACK for 2–6 seconds, then
+   release** to start projection. Connect the unlocked iPhone to AMI USB.
+   The shortcut uses the physical MMI button. There is no new Java menu item.
+   Disconnect the phone or try MENU to end the session.
+5. To uninstall, exit CarPlay, reinsert the same main card and choose
+   **Remove CarPlay → Confirm removal**. Alternatively use the matching
+   recovery card. Check `status.txt` and restart the MMI after successful removal.
+   If a check fails, keep the backup and read the reported reason before retrying.
+
+The installer verifies copies in a staging directory and backs up the stock
+startup file on the card and beside the original. It publishes the app under
+`/mnt/mediadisk/mmi-carplay-wired` before replacing `lsd.sh` with the original
+contents plus a background job. Audi starts first. The job waits 45 seconds,
+checks the launcher and listens for BACK. Session state and diagnostics remain
+in RAM. Reinstall to change the installed display setting. Removal restores
+Audi startup first and preserves unrecognized disk files.
 
 ### Run a session
 
 1. Park and wait for the MMI to finish starting. Stop any other projection session.
    Use a prepared test card with your own authorized CarPlay identity in `MFI/`.
    Keep the card private. The package excludes the certificate and private key.
-2. Insert the card and choose **Launch CarPlay**. **Install Android Auto** runs the
+2. Insert the card and choose **Launch CarPlay from SD**. **Install Android Auto** runs the
    original permanent installer. **Extract FS0** saves a flash image to the card.
    Neither is required for CarPlay. **Close** returns to Audi.
 3. Connect an unlocked iPhone through the AMI adapter with a USB data cable.
@@ -232,13 +273,13 @@ From the Audi project root, run
 ./build-sd.sh "$HOME/Downloads/install-card-v0.5.6-beta.zip"
 ```
 
-The output is **`out/ami-sd-menu.zip`**. A successful build replaces the
-previous ZIP. Once the pinned submodules are available locally, you can
+The outputs are **`out/ami-sd-menu.zip`** and **`out/carplay-recovery.zip`**.
+A successful build replaces the previous ZIPs. Keep each pair together. Once the pinned submodules are available locally, you can
 rebuild offline. The script leaves the patch out of the submodule working tree.
 
 #### 3. Extract and check the card
 
-Extract the ZIP directly to the root of an empty FAT32 SD card. Keep the
+Extract `ami-sd-menu.zip` directly to the root of an empty FAT32 SD card. Keep the
 rescue card separate. Check that `copie_scr.sh`, `run.sh`, `display.conf`
 and `bin/` are at the root and `install-card/` is still a subdirectory.
 The ZIP uses `mm=170x101`. See [Display size and icon scaling](#display-size-and-icon-scaling)
@@ -258,7 +299,8 @@ the knob in the SD menu. See [Run a session](#run-a-session) for the phone steps
 |---|---|
 | **Close** | Default selection. Return to Audi. |
 | **Extract FS0** | Save a private flash image to the card. Optional for CarPlay. |
-| **Launch CarPlay** | Run the wired prototype in RAM. Choose this for the test. |
+| **Launch CarPlay from SD** | Run the wired prototype in RAM. Choose this for the first test. |
+| **Install CarPlay** / **Remove CarPlay** | Confirm a persistent install or restore Audi startup. |
 | **Install Android Auto** | Start the separate permanent Android Auto installer. |
 
 ### Acknowledgements

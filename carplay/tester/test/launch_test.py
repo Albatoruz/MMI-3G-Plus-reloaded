@@ -1,0 +1,79 @@
+"""Drive the actual ch8 decoder and confirmation pages on a simulated display."""
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+tester = Path(__file__).resolve().parents[1]
+native = tester.parent / "native"
+shared = tester.parents[1] / "android-auto/native"
+
+
+def run(wd, args, inputs, expected):
+    def send(byte, value):
+        packet = bytearray(27)
+        packet[14] = 1
+        packet[byte] = value
+        send_fd.send(packet)
+
+    (wd/"layers").unlink(missing_ok=True)
+    send_fd, receive_fd = socket.socketpair(type=socket.SOCK_DGRAM)
+    with send_fd, receive_fd, subprocess.Popen(
+        [wd / "viewer", args], cwd=wd,
+        env=dict(os.environ, BUTTON_FD=str(receive_fd.fileno()), MMI_BACKUP_SD=str(wd)),
+        pass_fds=(receive_fd.fileno(),),
+    ) as proc:
+        try:
+            if args == "--wait-back":
+                send(1,64)
+                send(1,0)
+                time.sleep(.15)
+                assert proc.poll() is None
+                send(1,64)
+                time.sleep(2.15)
+                send(1,0)
+            else:
+                for _ in range(150):
+                    if (wd/"layers").exists():
+                        break
+                    time.sleep(.02)
+                assert (wd/"layers").exists()
+                for key in inputs:
+                    time.sleep(.15)
+                    if key == "ok":
+                        send(1,128)
+                        send(1,0)
+                    elif key == "back":
+                        send(1,64)
+                    else:
+                        send(6,key)
+            assert proc.wait(5)==expected, (inputs,expected,proc.returncode)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+with tempfile.TemporaryDirectory() as work:
+    wd=Path(work)
+    subprocess.run(["gcc","-O2","-pthread","-std=gnu99","-I",shared,
+                    native/"cp_view.c",shared/"fbscreen.c",shared/"yuvdraw.c",
+                    *sorted((shared/"swdec").glob("*.c")),native/"test/temporary_platform.c",
+                    "-Wl,--wrap=open","-o",wd/"viewer"],check=True)
+    with zipfile.ZipFile(sys.argv[1]) as z:
+        (wd/"fs0-pages.bin").write_bytes(z.read("fs0-pages.bin"))
+    for name in ("manage.tag","combined.tag","fs0-backup.tag","identity.tag"):
+        (wd/name).touch()
+    run(wd,"--wait-back",[],0)
+    print("PASS short BACK ignored and deliberate BACK release accepted")
+    for inputs, expected in [(["ok"],0),([2,"ok"],20),([3,"ok","ok","back"],0),
+                             ([3,"ok",1,"ok"],23),([4,"ok",1,"ok"],21)]:
+        run(wd,"fs0-pages.bin",inputs,expected)
+    (wd/"identity.tag").unlink()
+    run(wd,"fs0-pages.bin",[3,"ok",1,"ok","back"],0)
+    (wd/"installed.tag").touch()
+    run(wd,"fs0-pages.bin",[3,"ok",1,"ok"],24)
+    print("PASS SD launch, cancel, install, Android Auto, missing identity and removal")

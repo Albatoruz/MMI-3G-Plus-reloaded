@@ -95,6 +95,7 @@ static void *reader(void *arg)
     return NULL;
 }
 
+#include "launch_key.h"
 #include "fs0_menu.h"
 #include "fs0_copy.h"
 #include "cp_audio.h"
@@ -258,6 +259,7 @@ int main(int argc, char **argv)
     int rc = 1;
     const char *args[] = {"./mmi-wired", "MFI", "state", "silent", NULL};
     report("If you bought this software, you have been scammed. It is non-commercial and free for everyone.");
+    if (argc == 2 && !strcmp(argv[1], "--wait-back")) return wait_for_back();
     if (argc == 2 && !strcmp(argv[1], "--copy-fs0")) return copy_flash();
     int h4 = (argc==6 || argc==8) && !strcmp(argv[2],"--h4");
     int controller=-1;

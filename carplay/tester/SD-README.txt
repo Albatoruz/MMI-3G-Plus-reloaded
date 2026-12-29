@@ -1,0 +1,30 @@
+If you bought this software, you have been scammed. It is non-commercial and free for everyone.
+
+Audi MMI 3G Plus 9411 | Experimental wired CarPlay | Parked testing only
+
+Launch CarPlay from SD runs the temporary version. Test it first. Use an
+unlocked iPhone, an AMI USB adapter and a USB data cable. Supply your own
+authorized MFI/certificate.p7b and MFI/identity.pk8. Keep this card private.
+The working test display setting is mm=170x101 in display.conf.
+CarPlay audio and the MMI navigation controls are still experimental.
+The session ends after 10 minutes. Disconnect USB to leave projection.
+
+Installation changes Audi startup and stores the identity on the media disk.
+The installed version has only been tested in simulation. Keep a backup and
+a recovery plan. Prepare another blank FAT32 card with only the CONTENTS of
+carplay-recovery/ at its root. Keep that card out of the MMI unless removing
+CarPlay. Inserting that separate card automatically attempts removal.
+
+1. With stable power select Install CarPlay and confirm. Do not remove the
+   main SD card or interrupt power. The installer refuses unknown startup
+   and menu files. Install Android Auto is separate and cannot coexist.
+2. Wait for the result and the Audi display. Read status.txt on the card.
+   Retain this card, including carplay-backup/lsd.sh, for removal.
+3. After success remove the card and restart. Wait at least one minute.
+   Hold BACK for 2 to 6 seconds and release. Connect the iPhone over USB.
+4. To remove, exit projection, reinsert the same card and choose Remove
+   CarPlay. Confirm and wait for the result. Restart after removal.
+   The recovery card also requires the MMI SD script runner to work.
+
+Verify Audi menu and camera operation before driving. Never share private
+keys, identity files, firmware backups, flash images or session logs.

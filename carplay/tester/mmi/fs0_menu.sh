@@ -20,6 +20,7 @@ if [ -f /mnt/efs-system/mmi3gplus/enabled ]; then
         fail "USB projection already running"
     fi
 fi
+[ ! -d "$RAM/mmi-cp-test" ] || fail "Exit CarPlay before using this card"
 mkdir "$R" || fail "another session or stale RAM directory"
 clear_filter() {
     [ -f "$R/pf.owned" ] || return 0
@@ -51,7 +52,11 @@ unset MMI_DISK_PROBE MMI_DISK_RECEIVER
 if [ -n "@MANAGE@" ] && [ -f "$SD/combined-menu.tag" ]; then
     stage carplay_disk.sh disk.sh "@MANAGE@"
     echo manage > manage.tag || fail "RAM marker"
-    if [ -f /mnt/mediadisk/mmi-carplay/owner ]; then
+    if [ -f "$SD/ami-wired.tag" ]; then
+        if [ -f /mnt/mediadisk/mmi-carplay-wired/owner ] || [ -f /mnt/efs-system/lsd/lsd.sh.carplay-stock ]; then
+            echo installed > installed.tag || fail "RAM marker"
+        fi
+    elif [ -f /mnt/mediadisk/mmi-carplay/owner ]; then
         echo installed > installed.tag || fail "RAM marker"
         if /bin/ksh ./disk.sh "$SD" check; then
             export MMI_DISK_PROBE=1 MMI_DISK_RECEIVER=1
@@ -88,9 +93,16 @@ fi
 case "$rc" in
     23|24) [ -f manage.tag ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ] || fail "installer"
         /bin/ksh ./disk.sh "$SD" "$rc"
-        exit $? ;;
+        result=$?
+        if [ -f "$SD/ami-wired.tag" ]; then
+            echo result > result.tag
+            [ "$result" = 0 ] || echo failed > failed.tag
+            ./cp-view fs0-pages.bin
+        fi
+        exit "$result" ;;
     20) dir=$SD; entry=carplay.sh; expected="@CPENTRY@" ;;
-    21) [ ! -f /mnt/efs-system/mmi3gplus/enabled ] || fail "App connect already installed"
+    21) [ ! -f "$R/installed.tag" ] || fail "Remove CarPlay before installing Android Auto"
+        [ ! -f /mnt/efs-system/mmi3gplus/enabled ] || fail "App connect already installed"
         dir=$SD/install-card; entry=run.sh; expected="@AAENTRY@"
         [ "$(sum_file "$dir/common.sh")" = "@COMMON@" ] || fail "Android Auto common.sh"
         [ "$(sum_file "$dir/files/manifest.txt")" = "@MANIFEST@" ] || fail "Android Auto manifest" ;;
