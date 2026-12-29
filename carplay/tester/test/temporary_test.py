@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 sys.dont_write_bytecode = True
 from make_temporary import package
-from make_card import cksum
+from card_common import cksum
 
 
 def launcher(root):
@@ -183,6 +183,7 @@ with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     launcher(root)
     native = HERE.parent / "native"
+    shared = HERE.parents[1] / "android-auto/native"
     exe = root / "viewer"
     subprocess.run(
         [
@@ -190,10 +191,11 @@ with tempfile.TemporaryDirectory() as tmp:
             "-O2",
             "-pthread",
             "-std=gnu99",
+            "-I", shared,
             "cp_view.c",
-            "fbscreen.c",
-            "yuvdraw.c",
-            *sorted((native / "swdec").glob("*.c")),
+            shared / "fbscreen.c",
+            shared / "yuvdraw.c",
+            *sorted((shared / "swdec").glob("*.c")),
             "test/temporary_platform.c",
             "-Wl,--wrap=open",
             "-o",

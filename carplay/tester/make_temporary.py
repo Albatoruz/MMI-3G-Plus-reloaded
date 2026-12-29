@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.dont_write_bytecode = True
-from make_card import autorun, cksum, script
+from card_common import autorun, cksum, script
 
 
 def program(path, marker):

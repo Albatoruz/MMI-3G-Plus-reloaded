@@ -5,7 +5,7 @@ import struct
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
-from make_card import autorun, cksum, script
+from card_common import autorun, cksum, script
 
 
 def page(n, combined=False, wired=False):

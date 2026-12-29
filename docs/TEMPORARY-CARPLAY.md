@@ -34,5 +34,5 @@ directory. It requires no MMI, real credentials or USB device.
 
 ```sh
 unset COMPILER_PATH
-python3 -B android-auto/tester/test/temporary_test.py
+python3 -B carplay/tester/test/temporary_test.py
 ```

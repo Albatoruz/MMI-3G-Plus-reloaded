@@ -1,7 +1,7 @@
 /* USB-free pipe test. Pass the path to the standalone test source. */
 #include <assert.h>
 #include "../projection.h"
-#include "../avilive.h"
+#include "avilive.h"
 static void fail(const char *msg, ...) { abort(); }
 
 static int next(struct projection *p, size_t *n)

@@ -6,7 +6,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
-from make_card import cksum, script
+from card_common import cksum, script
 
 with tempfile.TemporaryDirectory() as tmp:
     sd = Path(tmp)

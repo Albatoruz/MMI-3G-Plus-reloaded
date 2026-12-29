@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 import zipfile
 
-from make_card import cksum, script
+from card_common import cksum, script
 from make_fs0_menu import pages
 from make_temporary import package, program
 

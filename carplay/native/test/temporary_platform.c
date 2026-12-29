@@ -5,9 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include "../camwatch.h"
-#include "../lmfb.h"
-#include "../lmshow.h"
+#include "camwatch.h"
+#include "lmfb.h"
+#include "lmshow.h"
 
 int __wrap_open(const char *file, int flags, ...)
 {

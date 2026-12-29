@@ -289,6 +289,9 @@ Releases, the changelog and bug reports stay here on GitHub. Please report bugs 
 ## Contents
 | Folder | What |
 |---|---|
+| [`carplay/native`](carplay/native) | RAM viewer, H.264 decoder integration, display detection, controls and audio |
+| [`carplay/tester`](carplay/tester) | SD menu, launcher scripts, packaging and host tests |
+| [`carplay/patches`](carplay/patches) | Wired receiver changes applied to the BMW submodule during the build |
 | `android-auto/native` | the Android Auto program (C, for the PC and for the MMI's QNX 6.3.2) |
 | `android-auto/java` | "App connect" for Audi's menu: our classes and the patcher that adds the hooks |
 | `android-auto/tester` | makes install and undo cards for the menu entry from your own MMI update files |

@@ -22,7 +22,7 @@ python3 - "$installer" <<'PY'
 import hashlib, sys
 from pathlib import Path
 from PIL import ImageFont
-sys.path.insert(0, "android-auto/tester")
+sys.path.insert(0, "carplay/tester")
 from make_sd_menu import STOCK, STOCK_TREE, stock_digest
 ImageFont.truetype("DejaVuSans.ttf", 19)
 path = Path(sys.argv[1])
@@ -56,16 +56,16 @@ for dep in "${deps[@]}"; do
     git -C "$bmw/$dep" archive HEAD "${paths[@]}" | tar -xf - -C "$BMW_ROOT/$dep"
 done
 # Stop Git at the temporary directory so the patch targets only the export.
-GIT_CEILING_DIRECTORIES="$work" git -C "$BMW_ROOT" apply "$root/android-auto/patches/bmw-cic-wired.patch"
+GIT_CEILING_DIRECTORIES="$work" git -C "$BMW_ROOT" apply "$root/carplay/patches/bmw-cic-wired.patch"
 
 echo "Compiling QNX SH4 receiver and viewer"
 unset MBEDTLS_DIR BUILD_WLAN_CORE
 sh "$BMW_ROOT/cpl/mmi/build.sh" "$work/receiver"
-sh android-auto/native/build_temporary.sh "$work/view"
+sh carplay/native/build_temporary.sh "$work/view"
 "$strip" "$work/view/cp-view" "$work/receiver/mmi-wired"
 
 echo "Packaging SD card"
-python3 android-auto/tester/make_sd_menu.py "$work/view/cp-view" \
+python3 carplay/tester/make_sd_menu.py "$work/view/cp-view" \
     "$work/receiver/mmi-wired" "$installer" "$work/card"
 echo 'mm=170x101' > "$work/card/display.conf"
 python3 - "$work" <<'PY'
