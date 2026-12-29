@@ -120,6 +120,8 @@ for key in sys.stdin:
     with open("keys","a") as f:
         f.write(key)
 """)
+    if mode == "connecting":
+        peer.write_text("#!/bin/sh\ntouch waiting\ncat >/dev/null\n")
     peer.chmod(0o700)
     camera = wd / "camera"
     if mode == "busy":
@@ -131,7 +133,7 @@ for key in sys.stdin:
         subprocess.Popen(
             [exe, marker],
             cwd=wd,
-            env=dict(os.environ, BUTTON_FD=str(reader.fileno())),
+            env=dict(os.environ, BUTTON_FD=str(reader.fileno()), MMI_CP_TRACE="trace"),
             pass_fds=[reader.fileno()],
         ) as proc,
     ):
@@ -139,7 +141,10 @@ for key in sys.stdin:
             if mode == "busy":
                 assert proc.wait(3) == 1 and not layers.exists()
                 return
-            wait_for(lambda: layers.exists() and "90" in layers.read_text(), proc)
+            if mode == "connecting":
+                wait_for(lambda: (wd/"waiting").exists(), proc)
+            else:
+                wait_for(lambda: layers.exists() and "90" in layers.read_text(), proc)
 
             def press(byte, value):
                 b = bytearray(27)
@@ -147,6 +152,11 @@ for key in sys.stdin:
                 b[byte] = value
                 keys.send(b)
 
+            if mode == "connecting":
+                press(1, 64)
+                assert proc.wait(4) == 0
+                assert "Exit BACK before picture" in (wd/"trace").read_text()
+                return
             if mode == "keys":
                 press(6, 2)
                 press(7, 1)
@@ -234,7 +244,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ],
         check=True,
     )
-    for mode in ("busy", "keys", "pull", "reverse", "signal"):
+    for mode in ("busy", "connecting", "keys", "pull", "reverse", "signal"):
         exercise(root, exe, mode)
         print("PASS", mode)
     wd = root / "h4"

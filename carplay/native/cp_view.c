@@ -52,6 +52,7 @@ static void report(const char *fmt, ...)
 static pthread_mutex_t input_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *keys[32];
 static unsigned head, tail;
+enum { EXIT_MENU = 1, EXIT_SOURCE, EXIT_READER };
 static int quit, projecting;
 static void enqueue(const char *key)
 {
@@ -67,7 +68,8 @@ static void controls(const unsigned char *b, int n)
     pthread_mutex_lock(&input_mutex);
     press = b[1] & ~held;
     held = b[1];
-    if ((b[3] & 4) || (b[0] & (projecting ? 0x4b : 0x5b))) quit = 1;
+    if (b[3] & 4) quit = EXIT_MENU;
+    else if (b[0] & (projecting ? 0x4b : 0x5b)) quit = EXIT_SOURCE;
     if (projecting) {
         if ((b[0] & 0x10) && !nav) enqueue("nav\n");
         nav = b[0] & 0x10;
@@ -98,7 +100,7 @@ static void *reader(void *arg)
     }
     close(fd);
     pthread_mutex_lock(&input_mutex);
-    quit = 1;
+    if (!quit) quit = EXIT_READER;
     pthread_mutex_unlock(&input_mutex);
     return NULL;
 }
@@ -125,6 +127,10 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
     int ami = getenv("MMI_AMI_VIEW") != NULL, page = 18;
     uint64_t first_picture_limit = ami ? 330000000ULL : 150000000ULL;
     uint64_t failure_until = 0;
+    unsigned elapsed = 0;
+    static const unsigned seconds[] = {15, 30, 60, 120, 240};
+    static const char *waits[] = {"Connecting 15s", "Connecting 30s", "Connecting 60s",
+                                  "Connecting 120s", "Connecting 240s"};
 #ifdef AMI_AVC
     uint64_t video_start = 0, refresh = 0;
     int damaged = 0;
@@ -140,6 +146,7 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
         if (cam_poll(cam, (long)((now-start)/1000), 0) < 0 || cam->up) {
             /* The camera owns the display. Never force the menu above it. */
             fbs_cover(1);
+            milestone("Exit camera");
             report("Camera active or monitor unavailable");
             return 0;
         }
@@ -147,6 +154,9 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
             check = now + 250000;
             if (access(marker, F_OK) != 0) return 0;
             if (ami && !video && !failure_until) {
+                if (elapsed < sizeof seconds / sizeof seconds[0] &&
+                    now-start >= seconds[elapsed]*1000000ULL)
+                    milestone(waits[elapsed++]);
                 FILE *f = fopen("ami.page", "rb");
                 if (f) {
                     int next = fgetc(f);
@@ -169,8 +179,12 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
         done = quit;
         if (head != tail) key = keys[head++ % 32];
         pthread_mutex_unlock(&input_mutex);
-        if (done || fbs_rescued() || (!visible && key && !strcmp(key, "back\n"))) {
-            milestone("Input or display exit");
+        int rescued = fbs_rescued();
+        if (done || rescued || (!visible && key && !strcmp(key, "back\n"))) {
+            milestone(done == EXIT_MENU ? "Exit MENU" :
+                      done == EXIT_SOURCE ? "Exit source key" :
+                      done == EXIT_READER ? "Exit input closed" :
+                      rescued ? "Exit display watchdog" : "Exit BACK before picture");
             return 0;
         }
         fbs_tick();
@@ -255,7 +269,7 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
                 visible = 1;
             }
         }
-        if (!kind) usleep(4000);
+        if (!kind) usleep(ami && !video ? 20000 : 4000);
     }
     return 0;
 }

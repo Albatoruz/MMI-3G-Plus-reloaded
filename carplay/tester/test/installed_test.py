@@ -70,6 +70,7 @@ if [ "$1" = --wait-back ]; then
     touch tested
     exit 0
 fi
+test "$0" = ./cp-view && test ! -L ./cp-view && test ! -L ./mmi-wired &&
 test -x ./mmi-wired && test -d state/lockdown && test -f MFI/identity.pk8 &&
 test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && echo projected >> "$MMI_CP_TRACE"
 """
@@ -94,8 +95,8 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         else:
             manager = manager.replace(expected,cksum(previous))
         old_starts.append(previous)
-    for pin, expected in [("4277248685 2018","486481324 3791"), ("3090044674 2018","967645003 3791"), ("387534870 2427","1556987330 3790")]:
-        v2=(sd/"boot-hook.sh").read_text().replace(cksum((sd/"installed.sh").read_bytes()),pin).encode()+factory
+    for pin, expected in [("4277248685 2018","486481324 3791"), ("3090044674 2018","967645003 3791"), ("387534870 2427","1556987330 3790"), ("975939947 2427","2002019715 3790")]:
+        v2=Path(__file__).with_name("boot-v2.fixture").read_text().replace("@START@",pin).encode()+factory
         if real:
             assert cksum(v2)==expected
         else:
@@ -119,8 +120,10 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     f=recovery/"run.sh"
     f.write_text(mapped(f.read_text()).replace(sums["MANAGE"],cksum((sd/"carplay_disk.sh").read_bytes())))
 
-    def act(n, ok=True):
+    def act(n, ok=True, resume=False):
         cmd = [recovery/"run.sh",recovery] if n=="rescue" else [sd/"carplay_disk.sh",sd,str(n)]
+        if resume:
+            cmd.append("resume")
         p=subprocess.run(["bash",*cmd],env=env,cwd=root,timeout=8,capture_output=True)
         assert (p.returncode==0)==ok,(n,p.stderr,marker.read_text() if marker.exists() else None)
         assert not (ram/"mmi-cp-install").exists()
@@ -158,10 +161,13 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     (sd/"MFI/identity.pk8").write_bytes(b"dummy")
     del env["FAIL_MV"]
     if not real:
+        stale=ram/"mmi-cp-watch"
+        stale.mkdir()
+        (stale/"phase").write_text("listening")
         sd.rename(root/"disconnected")
         app.rename(disk/"delayed")
         subprocess.run(["bash",start],env=env,cwd=root,check=True,timeout=2)
-        watch=ram/"mmi-cp-watch"
+        watch=ram/"mmi-cp-watch-v3"
         for _ in range(40):
             if (watch/"phase").exists() and (watch/"phase").read_text().strip()=="waiting-media":
                 break
@@ -170,8 +176,9 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
             raise AssertionError("startup did not wait for the media disk")
         (disk/"delayed").rename(app)
         assert (root/"original-started").exists()
+        assert (stale/"phase").read_text()=="listening"
         for _ in range(80):
-            trace=ram/"mmi-cp-watch/carplay.log"
+            trace=ram/"mmi-cp-watch-v3/carplay.log"
             if trace.exists() and "projected" in trace.read_text() and not (ram/"mmi-cp-test").exists():
                 break
             time.sleep(.05)
@@ -227,7 +234,9 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         watch.rename(ram/"prior-boot")
         act(23)
         before=start.read_bytes()
-        act("listen")
+        status=marker.read_bytes()
+        act("listen",resume=True)
+        assert marker.read_bytes()==status and (sd/"carplay-listener.txt").exists()
         for _ in range(80):
             if (watch/"back-seen").exists() and (watch/"lockdown/paired").exists() and not (ram/"mmi-cp-test").exists():
                 break
@@ -252,7 +261,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         assert "listener running" in marker.read_text()
         assert (watch/"waiter").read_bytes()==viewer
         assert (watch/"start.sh").read_bytes()==(app/"installed.sh").read_bytes()
-        assert (ram/"mmi-cp-watch.previous/waiter").read_bytes()==b"old viewer"
+        assert (ram/"mmi-cp-watch-v3.previous/waiter").read_bytes()==b"old viewer"
         for _ in range(80):
             if (watch/"lockdown/paired").exists() and not (ram/"mmi-cp-test").exists():
                 break
@@ -270,7 +279,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     act("rescue")
     assert start.read_bytes()==factory and not list(disk.iterdir())
     print("PASS recovery from an interrupted directory swap")
-    print("PASS five previous releases, same-version reinstall, rollback, identity and recovery")
+    print("PASS six previous releases, same-version reinstall, rollback, identity and recovery")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 

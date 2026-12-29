@@ -232,11 +232,17 @@ projection. The renderer currently supports only 800×480.
 
 **If BACK does nothing**, insert the main SD card **before restarting again**.
 Choose **Install CarPlay → Start installed CarPlay** with the knob. This
-runs the installed programs from the media disk without reinstalling.
+checks the installed viewer and receiver on the media disk and runs private
+copies in RAM without reinstalling. BACK uses the same staging after upgrade.
+The installed app and its credentials are still required.
 Leave MIB inserted until the session ends and Audi returns. The card saves
 the session milestones in `carplay-manual.txt`. This shortcut also works
 with the immediately preceding installed release.
 
+The new listener uses its own RAM directory so an older listener left
+running during an upgrade cannot block startup by occupying that directory.
+After a successful installation or a manual session the card checks the
+listener and tries to start it if missing. See `carplay-listener.txt`.
 After installing this build you can also tap BACK three times quickly.
 Check `back-state` in the next startup report for the last detected gesture.
 
@@ -253,10 +259,11 @@ USB pairing records stay in private RAM across disconnects until reboot.
 Keep the iPhone unlocked during **Preparing pairing**. After accepting Trust,
 allow time for **Opening CarPlay service**. If the screen stalls, insert the
 card before rebooting and choose **Close**. The report contains fixed stage
-names without phone identifiers or pairing records.
+names, elapsed connection checkpoints and viewer exit reasons without phone
+identifiers or pairing records.
 
 The installer reports its result in `status.txt` on the SD card. The running
-app keeps the session trace in `/fs/tmpfs/mmi-cp-watch/carplay.log` until
+app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v3/carplay.log` until
 the next session or restart. A playback request in the trace cannot confirm
 that the speakers produced sound.
 

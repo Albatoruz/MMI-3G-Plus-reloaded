@@ -20,7 +20,12 @@ flash_rw=no
 disk_rw=no
 created=no
 pending=no
-status() { echo "$*" > "$SD/status.txt"; }
+report=$SD/status.txt
+if [ "$action" = listen ] && [ "$3" = resume ]; then
+    report=$SD/carplay-listener.txt
+    [ ! -L "$report" ] || exit 1
+fi
+status() { echo "$*" > "$report"; }
 fail() { status "CarPlay stopped: $*"; exit 1; }
 read_sum() {
     [ -f "$1" ] || return 1
@@ -53,7 +58,7 @@ known() {
 recognized() {
     [ "$current" = "$combined" ] && return 0
     case "$current" in
-        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791"|"1556987330 3790") return 0 ;;
+        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791"|"1556987330 3790"|"2002019715 3790") return 0 ;;
     esac
     return 1
 }
@@ -126,13 +131,21 @@ verify_app() {
     pages="@PAGES@"
     receiver="@WIRED@"
     mic="@MIC@"
-    if [ "$current" = "1556987330 3790" ]; then
+    watch=/fs/tmpfs/mmi-cp-watch
+    if [ "$current" = "2002019715 3790" ]; then
+        launcher="975939947 2427"
+        viewer="1747703804 215636"
+        pages="4093153836 1411546"
+        receiver="507272290 1117660"
+        mic="2286901504 10248"
+    elif [ "$current" = "1556987330 3790" ]; then
         launcher="387534870 2427"
         viewer="2057467365 214500"
         pages="1863626986 1390460"
         receiver="507272290 1117660"
         mic="2286901504 10248"
     else
+        watch=/fs/tmpfs/mmi-cp-watch-v3
         [ "$(sum "$tmp/expected")" = "$current" ] || fail "card and installed startup differ"
     fi
     [ "$(sum "$dest/installed.sh")" = "$launcher" ] &&
@@ -153,23 +166,24 @@ case "$action" in
 25)
     verify_app
     # The installer lock excludes the background shortcut for this session.
-    # Only session state and symlinks live in the private temporary directory.
+    # Stage verified installed programs in RAM before opening USB.
     status "Starting installed CarPlay. Keep the SD card inserted."
     cd "$tmp" || fail "session directory"
     ulimit -c 0 2>/dev/null
     unset MMI_DISK_RECEIVER MMI_CP_MIC MMI_BACKUP_SD
-    watch=/fs/tmpfs/mmi-cp-watch
     mkdir state || fail "session state"
     if [ -d "$watch/lockdown" ] && [ ! -L "$watch" ] && [ ! -L "$watch/lockdown" ]; then
         ln -s "$watch/lockdown" state/lockdown || fail "pairing directory"
     else
         mkdir state/lockdown || fail "pairing directory"
     fi
-    for f in MFI mmi-wired aa-mic wait.bin; do
+    copy "$dest/cp-view" "$tmp/cp-view" "$viewer" 700 || fail "stage installed viewer"
+    copy "$dest/mmi-wired" "$tmp/mmi-wired" "$receiver" 700 || fail "stage installed receiver"
+    for f in MFI aa-mic wait.bin; do
         ln -s "$dest/$f" "$f" || fail "installed files unavailable"
     done
     export MMI_AMI_VIEW=1 MMI_CP_DISPLAY="$dest/display.conf" MMI_CP_TRACE="$tmp/manual.log"
-    "$dest/cp-view" "$dest/owner" </dev/null >/dev/null 2>&1
+    ./cp-view "$dest/owner" </dev/null >/dev/null 2>&1
     result=$?
     cd / || exit 1
     if [ -f "$tmp/manual.log" ]; then
@@ -182,7 +196,6 @@ listen)
     verify_app
     # A previous release can exit after BACK when its checksums no longer
     # match the newly installed disk files. Its RAM directory survives.
-    watch=/fs/tmpfs/mmi-cp-watch
     stale=no
     idle_stale_watch() {
         [ -d "$watch" ] && [ ! -L "$watch" ] &&

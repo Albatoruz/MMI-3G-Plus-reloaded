@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
             (sd / "ami-wired.tag").touch()
             (sd / "owner").touch()
             manager = sd / "carplay_disk.sh"
-            manager.write_text('echo "$2" > "$1/dispatch"\n')
+            manager.write_text('echo "$2 $3" >> "$1/dispatch"\n')
             sums["MANAGE"] = cksum(manager.read_bytes())
             (sd / "run.sh").write_text(render_menu())
             subprocess.run(["sh", sd / "run.sh", sd], check=True)
@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as tmp:
             sums["VIEW"] = cksum((sd/"bin/cp-view").read_bytes())
             (sd/"run.sh").write_text(render_menu())
             subprocess.run(["sh", sd/"run.sh", sd], check=True)
-            assert (sd/"dispatch").read_text().strip()=="25"
+            assert (sd/"dispatch").read_text().split()==["listen","25","listen","resume"]
             print("PASS disk launch dispatch")
             (sd / "ami-wired.tag").unlink()
             (ram / "mmi-cp-watch").rmdir()

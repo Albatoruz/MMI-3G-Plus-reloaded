@@ -21,6 +21,7 @@ Choose Install CarPlay for a new installation or to replace an older one.
 Reinstalling keeps the installed identity and applies this card's display.conf.
 If BACK fails, choose Install CarPlay then Start installed CarPlay.
 Keep the card inserted until Audi returns. Check carplay-manual.txt.
+The card checks BACK after installation and manual sessions. See carplay-listener.txt.
 For listener recovery, insert the main card before restarting, select Close and
 check carplay-startup.txt. Close also tries to start the installed listener
 if missing or stopped after an upgrade. Check status.txt for the result.

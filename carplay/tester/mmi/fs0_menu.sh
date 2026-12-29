@@ -15,7 +15,8 @@ mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
 # in RAM. Never copy a process list, firmware, identity or raw session log.
 boot_snapshot() (
     D=/mnt/mediadisk/mmi-carplay-wired
-    W=$RAM/mmi-cp-watch
+    W=$RAM/mmi-cp-watch-v3
+    [ -d "$W" ] || W=$RAM/mmi-cp-watch
     check() {
         label=$1
         shift
@@ -26,7 +27,8 @@ boot_snapshot() (
         a=$(cksum < "$1") && b=$(cksum < "$2") && [ "$a" = "$b" ]
     }
     check active-startup matches /lsd/lsd.sh /mnt/efs-system/lsd/lsd.sh
-    check current-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
+    check previous-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
+    check current-hook grep -q '^# MMI-wired-v3' /lsd/lsd.sh
     check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
     check back-seen test -f "$W/back-seen"
     if [ -f "$W/back-state" ]; then
@@ -71,6 +73,8 @@ session_events() {
         while IFS= read -r event; do
             case "$event" in
                 "Installed wired session"|"Opening display"|"Display open failed"|"Waiting screen shown"|"No input reader"|"First frame decoded"|"Session timeout"|"Input or display exit"|\
+                "Exit MENU"|"Exit source key"|"Exit input closed"|"Exit display watchdog"|"Exit BACK before picture"|"Exit camera"|\
+                "Connecting 15s"|"Connecting 30s"|"Connecting 60s"|"Connecting 120s"|"Connecting 240s"|\
                 "Waiting for USB"|"AMI USB host ready"|"iPhone attached on AMI"|"USB mux and NCM open"|"USB host identity"|"USB mux starting"|"USB lockdown connecting"|\
                 "USB device key requested"|"USB preparing new pairing"|"USB trust requested"|"USB unlock required"|"USB trust pending"|"USB trust accepted"|"USB trust declined"|\
                 "USB trust reconnect"|"USB pairing save failed"|"USB pair request failed"|"USB pairing timed out"|"USB cached pairing loaded"|"USB cached pairing rejected"|\
@@ -165,6 +169,12 @@ if [ "$rc" = 22 ]; then
     exit $?
 fi
 [ -f combined.tag ] && [ -f "$SD/combined-menu.tag" ] || exit "$rc"
+# Give BACK a chance to work immediately after an upgrade or direct launch.
+# The separate report preserves the install/session result in status.txt.
+resume_listener() {
+    [ -f "$SD/ami-wired.tag" ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ] || return 0
+    /bin/ksh ./disk.sh "$SD" listen resume
+}
 case "$rc" in
     0) if [ -f "$SD/ami-wired.tag" ] && [ -f installed.tag ] && [ -f manage.tag ] &&
           [ "$(sum_file disk.sh)" = "@MANAGE@" ]; then
@@ -180,6 +190,7 @@ case "$rc" in
             session_events "$RAM/mmi-cp-manual.log" > "$SD/carplay-manual.txt"
             rm -f "$RAM/mmi-cp-manual.log"
         fi
+        resume_listener
         exit "$result" ;;
     23|24) [ -f manage.tag ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ] || fail "installer"
         [ "$rc" != 24 ] || [ ! -f "$SD/ami-wired.tag" ] || fail "use recovery card for removal"
@@ -189,6 +200,7 @@ case "$rc" in
             echo result > result.tag
             [ "$result" = 0 ] || echo failed > failed.tag
             ./cp-view fs0-pages.bin
+            if [ "$rc" = 23 ] && [ "$result" = 0 ]; then resume_listener; fi
         fi
         exit "$result" ;;
 @PROBE_LAUNCH@
