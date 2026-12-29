@@ -58,7 +58,7 @@ known() {
 recognized() {
     [ "$current" = "$combined" ] && return 0
     case "$current" in
-        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791"|"1556987330 3790"|"2002019715 3790"|"796767622 3794"|"1472876344 3794") return 0 ;;
+        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791"|"1556987330 3790"|"2002019715 3790"|"796767622 3794"|"1472876344 3794"|"2834318687 3794") return 0 ;;
     esac
     return 1
 }
@@ -132,7 +132,14 @@ verify_app() {
     receiver="@WIRED@"
     mic="@MIC@"
     watch=/fs/tmpfs/mmi-cp-watch
-    if [ "$current" = "1472876344 3794" ]; then
+    if [ "$current" = "2834318687 3794" ]; then
+        watch=/fs/tmpfs/mmi-cp-watch-v5
+        launcher="4205686341 2849"
+        viewer="965265631 220500"
+        pages="4093153836 1411546"
+        receiver="975855086 1117836"
+        mic="2286901504 10248"
+    elif [ "$current" = "1472876344 3794" ]; then
         watch=/fs/tmpfs/mmi-cp-watch-v4
         launcher="1247755397 2854"
         viewer="2638454039 216916"
@@ -159,7 +166,7 @@ verify_app() {
         receiver="507272290 1117660"
         mic="2286901504 10248"
     else
-        watch=/fs/tmpfs/mmi-cp-watch-v5
+        watch=/fs/tmpfs/mmi-cp-watch-v6
         [ "$(sum "$tmp/expected")" = "$current" ] || fail "card and installed startup differ"
     fi
     [ "$(sum "$dest/installed.sh")" = "$launcher" ] &&

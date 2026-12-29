@@ -15,7 +15,8 @@ mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
 # in RAM. Never copy a process list, firmware, identity or raw session log.
 boot_snapshot() (
     D=/mnt/mediadisk/mmi-carplay-wired
-    W=$RAM/mmi-cp-watch-v5
+    W=$RAM/mmi-cp-watch-v6
+    [ -d "$W" ] || W=$RAM/mmi-cp-watch-v5
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v4
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v3
     [ -d "$W" ] || W=$RAM/mmi-cp-watch
@@ -30,8 +31,8 @@ boot_snapshot() (
     }
     check active-startup matches /lsd/lsd.sh /mnt/efs-system/lsd/lsd.sh
     check legacy-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
-    check previous-hook grep -q '^# MMI-wired-v4' /lsd/lsd.sh
-    check current-hook grep -q '^# MMI-wired-v5' /lsd/lsd.sh
+    check previous-hook grep -q '^# MMI-wired-v5' /lsd/lsd.sh
+    check current-hook grep -q '^# MMI-wired-v6' /lsd/lsd.sh
     check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
     check back-seen test -f "$W/back-seen"
     if [ -f "$W/back-state" ]; then
@@ -70,12 +71,22 @@ boot_snapshot() (
     fi
     session_events "$W/carplay.log"
 )
+# Keep the last audio test across later SD insertions without playback.
+# Input has already passed through the exact event allowlist.
+save_audio_report() {
+    [ ! -L "$SD/carplay-audio.txt" ] || return 0
+    if grep -e '^SBC ' -e '^PCM ' -e '^Audio ' "$1" >/dev/null; then
+        grep -e '^SBC ' -e '^PCM ' -e '^Audio ' "$1" > "$SD/carplay-audio.txt"
+    fi
+}
 session_events() {
     if [ -f "$1" ]; then
         # Keep event ordering and repeats. Only export exact fixed labels.
         while IFS= read -r event; do
             case "$event" in
                 "Installed wired session"|"Opening display"|"Display open failed"|"Waiting screen shown"|"No input reader"|"First frame decoded"|"Session timeout"|"Input or display exit"|\
+                "SBC attach failed"|"SBC player failed"|"SBC output failed"|"SBC input failed"|"SBC play failed"|"SBC stream opened"|\
+                "SBC stream past one second"|"SBC buffer ran dry"|"SBC stream stalled"|"SBC stream fallback"|"Audio helper started"|\
                 "PCM stream opened"|"PCM stream past one second"|"PCM stream stalled"|"PCM stream fallback"|"PCM media playback requested"|\
                 "PCM media player failed"|"PCM staging failed"|"PCM pipe full or short write"|"Audio output unavailable"|"Audio helper launch failed"|\
                 "Wheel detected"|"Select detected"|"Key detected"|"Wheel sent"|"Button sent"|"Release sent"|"Maps requested"|"Control send failed"|\
@@ -94,6 +105,7 @@ session_events() {
 }
 if [ -f "$SD/ami-wired.tag" ] && [ ! -L "$SD/carplay-startup.txt" ]; then
     boot_snapshot > "$SD/carplay-startup.txt" 2>/dev/null || :
+    save_audio_report "$SD/carplay-startup.txt"
 fi
 if [ -f /mnt/efs-system/mmi3gplus/enabled ]; then
     [ -f "$SD/ami-wired.tag" ] && [ -f /mnt/efs-persist/mmi3gplus/aa-disabled ] ||
@@ -196,6 +208,7 @@ case "$rc" in
         result=$?
         if [ -f "$RAM/mmi-cp-manual.log" ] && [ ! -L "$SD/carplay-manual.txt" ]; then
             session_events "$RAM/mmi-cp-manual.log" > "$SD/carplay-manual.txt"
+            save_audio_report "$SD/carplay-manual.txt"
             rm -f "$RAM/mmi-cp-manual.log"
         fi
         resume_listener

@@ -35,15 +35,18 @@ with tempfile.TemporaryDirectory() as work:
             assert wav.readframes(count*4) == struct.pack("<4h", -16384, 16383, 1024, -4)*count
     print("PASS mono PCM, gain, silence, clip boundary, output failure and player cleanup")
 
+    import math
+    import os
+    sbc = native.parent/"third_party/libsbc"
     live = root / "stream"
     subprocess.run(["gcc", "-std=gnu99", "-O2", "-pthread", "-I", shared,
-                    native/"test/live_speaker.c", "-o",live],check=True)
+                    "-I", sbc, native/"test/live_speaker.c", sbc/"sbc.c", sbc/"bits.c", "-o",live],check=True)
     # Keep stdin open during playback, as the viewer does between prompts.
-    import io
     import threading
     with subprocess.Popen([live], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:
-        pcm = samples*16000
+        pcm = struct.pack("<64000h", *(int(12000*math.sin(math.pi*i/8)) for i in range(64000)))
+        frames = 4*44100//128
         def supply():
             proc.stdin.write(pcm)
             proc.stdin.flush()
@@ -52,7 +55,7 @@ with tempfile.TemporaryDirectory() as work:
         timer = threading.Timer(9,proc.kill)
         timer.start()
         try:
-            recording = proc.stdout.read(44+len(pcm))
+            recording = proc.stdout.read(frames*120)
             writer.join(1)
             assert not writer.is_alive()
             proc.stdin.close()
@@ -61,8 +64,23 @@ with tempfile.TemporaryDirectory() as work:
             timer.cancel()
             if proc.poll() is None:
                 proc.kill()
-        assert b"PCM stream past one second" in proc.stderr.read()
-        with wave.open(io.BytesIO(recording)) as wav:
-            assert wav.getparams()[:3]==(1,2,16000)
-            assert wav.readframes(64000)==struct.pack("<4h",-16384,16383,1024,-4)*16000
-    print("PASS four seconds of continuous PCM, one player, ring wrap, seek and reread")
+        assert b"SBC stream past one second" in proc.stderr.read()
+        assert len(recording) == frames*120
+        assert all(recording[i:i+3] == bytes([0x9c,0xb9,54]) for i in range(0,len(recording),120))
+        # Verify the full bitstream independently, including ring wrap.
+        decoded = subprocess.check_output([os.environ.get("FFMPEG","ffmpeg"),"-v","error","-xerror",
+            "-f","sbc","-i","pipe:0","-f","s16le","pipe:1"],input=recording,timeout=8)
+        assert len(decoded)==frames*128*4
+        mono = struct.unpack("<%dh" % (len(decoded)//2),decoded)[::2]
+        for i in range(1000,len(mono)-4410,4410):
+            chunk = mono[i:i+4410]
+            assert 5200 < max(chunk) < 7200
+            assert 98 <= sum(a<0<=b for a,b in zip(chunk,chunk[1:])) <= 102
+    print("PASS one SBC player, 512-byte reads, ring wrap and four seconds of decoded 1 kHz audio")
+
+    fallback = subprocess.run([live], cwd=root, input=samples*800, timeout=3, check=True,
+                              env=dict(os.environ,REJECT_STREAM="1"), capture_output=True)
+    assert b"SBC attach failed" in fallback.stderr and b"SBC stream fallback" in fallback.stderr
+    assert b"PCM media playback requested" in fallback.stderr
+    assert not (root/"carplay.wav").exists()
+    print("PASS SBC refusal reports fallback and releases clip player")

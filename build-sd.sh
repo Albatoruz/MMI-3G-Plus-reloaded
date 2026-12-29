@@ -68,6 +68,7 @@ echo "Packaging SD card"
 python3 carplay/tester/make_sd_menu.py "$work/view/cp-view" \
     "$work/receiver/mmi-wired" "$installer" "$work/card"
 cp carplay/tester/SD-README.txt "$work/card/README.txt"
+cp carplay/third_party/libsbc/LICENSE "$work/card/libsbc-LICENSE.txt"
 echo 'mm=170x101' > "$work/card/display.conf"
 python3 - "$work" <<'PY'
 import sys

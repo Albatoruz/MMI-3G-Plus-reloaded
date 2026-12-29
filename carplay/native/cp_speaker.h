@@ -1,6 +1,6 @@
 /* Private io-media player for the installed viewer. No App Connect Java
  * audio-focus service runs here. The receiver supplies 16 kHz mono S16LE.
- * Prefer one continuous virtual WAV. Regular clips are a fallback.
+ * Prefer one continuous SBC stream. Regular clips are a fallback.
  * Only this child may wait for io-media, never the display/camera loop. */
 #include "iomplay.h"
 #include <sys/stat.h>
@@ -25,7 +25,7 @@ static void wave_header(unsigned char *hdr, unsigned n)
     memcpy(hdr+36,"data",4);
     put32(hdr+40,n);
 }
-#if defined(__QNXNTO__) || defined(CP_WAVE_TEST)
+#if defined(__QNXNTO__) || defined(CP_SBC_TEST)
 #include "cp_live_stream.h"
 #endif
 
@@ -62,7 +62,7 @@ static int cp_speaker(void)
     char path[512];
     int player = -1, eof = 0, announced = 0, audible = 0;
     unsigned used = 0, limit = sizeof data;
-#if defined(__QNXNTO__) || defined(CP_WAVE_TEST)
+#if defined(__QNXNTO__) || defined(CP_SBC_TEST)
     limit = PCM_LEAD;
 #endif
     uint64_t last = 0, until = 0;
@@ -90,12 +90,12 @@ static int cp_speaker(void)
             if (!audible || used < 2) used = audible = 0;
             else if (player < 0) {
                 used &= ~1u;
-#if defined(__QNXNTO__) || defined(CP_WAVE_TEST)
+#if defined(__QNXNTO__) || defined(CP_SBC_TEST)
                 if (limit == PCM_LEAD) {
                     int result = stream_play(data,used);
                     if (!result) return 0;
+                    milestone("SBC stream fallback");
                     if (result > 0) { used = audible = 0; limit = sizeof data; continue; }
-                    milestone("PCM stream fallback");
                     limit = sizeof data;
                 }
 #endif

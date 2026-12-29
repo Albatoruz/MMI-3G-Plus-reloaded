@@ -3,7 +3,7 @@
 umask 077
 ulimit -c 0 2>/dev/null
 D=/mnt/mediadisk/mmi-carplay-wired
-R=/fs/tmpfs/mmi-cp-watch-v5
+R=/fs/tmpfs/mmi-cp-watch-v6
 session=/fs/tmpfs/mmi-cp-test
 [ "$PWD" = "$R" ] || exit 1
 sum() {

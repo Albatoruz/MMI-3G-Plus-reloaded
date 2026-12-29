@@ -184,14 +184,22 @@ on button presses underneath the projection.
 The installed receiver requests up to **15 fps at 800×480** to reduce
 software decoding work. The actual frame rate depends on the phone and MMI.
 
-Playback uses Audi’s io-media player with one continuous virtual WAV stream
-at 16 kHz mono. The speaker buffers up to 200 ms of new samples in RAM.
-If the MMI rejects the stream, the previous clip player can still produce
-gaps about once a second. Look for `PCM stream past one second` or
-`PCM stream fallback` in the session report. Playback may temporarily
-replace radio or Bluetooth audio. Check
-that Audi audio returns after disconnecting. The session ends after ten
-minutes. Verify the stock menu and reversing camera before driving.
+The speaker sends continuous SBC audio to Audi’s media engine using the
+[`sbc:` input tested by rivit98](https://github.com/rivit98/audi-MMI-tools/blob/master/src/hello12/README.md).
+The iPhone stays on USB. [Google libsbc](https://github.com/google/libsbc)
+encodes the same mono audio on both channels at 44.1 kHz. A copy of the
+Apache 2.0 license is included on the SD card. Playback may temporarily
+replace radio or Bluetooth audio.
+
+After a parked test, exit with MENU and insert the main card before
+restarting. Choose Close. The card keeps the last audio report in
+`carplay-audio.txt`, with no samples or phone identifiers. Look for
+`SBC stream past one second` to confirm that the media engine read beyond
+the first second. `SBC buffer ran dry` indicates a gap in incoming samples.
+`SBC stream fallback` means the stream failed and the older clip player
+can still produce gaps about once per second. Check that Audi audio
+returns after disconnecting. The session ends after ten minutes.
+Verify the stock menu and reversing camera before driving.
 
 ### Display size and icon scaling
 
@@ -272,7 +280,7 @@ names, elapsed connection checkpoints and viewer exit reasons without phone
 identifiers or pairing records.
 
 The installer reports its result in `status.txt` on the SD card. The running
-app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v5/carplay.log` until
+app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v6/carplay.log` until
 the next session or restart. A playback request in the trace cannot confirm
 that the speakers produced sound.
 
