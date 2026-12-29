@@ -51,12 +51,12 @@ static int backup_menu(cam_t *cam, char *sd)
     const int bluetooth = !combined && !access("bss-link", X_OK);
     const int manage = combined && !access("manage.tag", F_OK);
     const int wired = manage && access("wlan-probe", X_OK);
-    const int action = access("installed.tag", F_OK) ? ADD_CP : REMOVE_CP;
+    const int action = wired || access("installed.tag", F_OK) ? ADD_CP : REMOVE_CP;
     char tag[512];
     if (strlen(sd) > 450) return 1;
     snprintf(tag, sizeof tag, "%s/fs0-backup.tag", sd);
     if (wired && !access("result.tag", F_OK)) {
-        page = !access("failed.tag", F_OK) ? 21 : action == ADD_CP ? 19 : 20;
+        page = !access("failed.tag", F_OK) ? 21 : 19;
         if (fbs_page(page)) return 1;
         while (!stopping && aa_mono_us()-start < 7000000ULL) {
             if (cam_poll(cam, (long)((aa_mono_us()-start)/1000), 0) < 0 || cam->up) {
@@ -128,8 +128,6 @@ static int backup_menu(cam_t *cam, char *sd)
         }
         if (page != drawn) {
             int display = page;
-            if (wired && action == REMOVE_CP && (page == 0 || page == 1 || page == CARPLAY || page == ANDROID))
-                display = page == 0 ? 31 : page == 1 ? 32 : page == CARPLAY ? 33 : 34;
             if (manage && (page == WLAN_TEST || page == WIRED))
                 display = (action == ADD_CP ? 31 : 33) + page - WLAN_TEST;
             if (fbs_page(display)) return 1;

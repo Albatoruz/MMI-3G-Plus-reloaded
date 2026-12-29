@@ -79,5 +79,6 @@ with tempfile.TemporaryDirectory() as work:
     (wd/"identity.tag").unlink()
     run(wd,"fs0-pages.bin",[2,"ok",1,"ok","back"],0)
     (wd/"installed.tag").touch()
-    run(wd,"fs0-pages.bin",[2,"ok",1,"ok"],24)
-    print("PASS extraction, cancel, install, Android Auto, missing identity and removal")
+    (wd/"identity.tag").touch()
+    run(wd,"fs0-pages.bin",[2,"ok",1,"ok"],23)
+    print("PASS extraction, cancel, install, Android Auto, missing identity and reinstall")

@@ -11,6 +11,7 @@ start=$lsd/lsd.sh
 factory=$lsd/lsd.sh.carplay-stock
 next=$lsd/lsd.sh.carplay-new
 dest=$disk/mmi-carplay-wired
+old=$disk/.mmi-carplay-wired-old
 stage=$disk/.mmi-carplay-wired-new
 tmp=/fs/tmpfs/mmi-cp-install
 stock="1355093819 2841"
@@ -47,9 +48,32 @@ known() {
         esac
     done
 }
+# Only complete, verified startup images qualify. The two v1 releases
+# appended the hook and the first v2 release prepended it.
+recognized() {
+    [ "$current" = "$combined" ] && return 0
+    case "$current" in
+        "518639127 3325"|"2670102738 3325"|"486481324 3791") return 0 ;;
+    esac
+    return 1
+}
+saved=no
+published=no
+rollback() {
+    if [ "$published" = yes ]; then
+        absent "$stage" && mv "$dest" "$stage" || return 1
+        created=yes
+    fi
+    if [ "$saved" = yes ]; then
+        absent "$dest" && mv "$old" "$dest" || return 1
+    fi
+    return 0
+}
 finish() {
     rc=$?
-    trap - 0 1 2 15
+    trap - 0
+    trap '' 1 2 15
+    rollback || { status "Check installation before restart. Old files retained on disk."; rc=1; }
     [ "$pending" = no ] || rm -f "$next"
     [ "$created" = no ] || rm -rf "$stage"
     rm -rf "$tmp"
@@ -94,24 +118,40 @@ status "Checking CarPlay. Keep power on." || exit 1
 
 case "$action" in
 23)
-    [ "$current" = "$stock" ] && [ "$(read_sum /lsd/lsd.jxe)" = "$menu" ] ||
+    [ "$(read_sum /lsd/lsd.jxe)" = "$menu" ] ||
         fail "unsupported menu or modified startup"
     [ ! -e "$flash/mmi3gplus/enabled" ] || fail "App Connect already installed"
     mount | grep " $disk " >/dev/null || fail "media disk unavailable"
-    absent "$stage" && absent "$dest" || fail "existing or incomplete installation"
+    absent "$stage" && absent "$old" || fail "interrupted installation, use recovery card"
     absent "$factory" || [ "$(sum "$factory")" = "$stock" ] || fail "unknown factory backup"
+    source=$start
+    identity=$SD/MFI
+    replacing=no
+    if [ "$current" != "$stock" ]; then
+        source=$factory
+        [ "$(sum "$source")" = "$stock" ] || fail "missing verified Audi backup"
+    fi
+    if ! absent "$dest"; then
+        known "$dest" || fail "unknown media disk files"
+        replacing=yes
+        if [ -s "$dest/MFI/certificate.p7b" ] && [ -s "$dest/MFI/identity.pk8" ]; then
+            identity=$dest/MFI
+        fi
+    fi
+    [ ! -L "$identity" ] || fail "unexpected identity directory"
     for f in certificate.p7b identity.pk8; do
-        [ -s "$SD/MFI/$f" ] && [ ! -L "$SD/MFI/$f" ] || fail "missing identity"
+        [ -s "$identity/$f" ] && [ ! -L "$identity/$f" ] || fail "missing identity"
     done
-    cat "$SD/boot-hook.sh" "$start" > "$tmp/start" || fail "prepare startup"
+    cat "$SD/boot-hook.sh" "$source" > "$tmp/start" || fail "prepare startup"
     combined=$(sum "$tmp/start") || fail "cannot read staged startup"
     [ "$combined" != "$stock" ] || fail "missing startup hook"
+    [ "$current" = "$stock" ] || recognized || fail "unknown startup, use original install card"
     # Preserve the unit's own startup privately on this card.
     backup=$SD/carplay-backup
     [ -d "$backup" ] || mkdir "$backup" || fail "backup folder"
     [ ! -L "$backup" ] || fail "unexpected backup folder"
     [ "$(sum "$backup/lsd.sh")" = "$stock" ] ||
-        copy "$start" "$backup/lsd.sh" "$stock" 600 || fail "SD startup backup"
+        copy "$source" "$backup/lsd.sh" "$stock" 600 || fail "SD startup backup"
     write_disk
     mkdir "$stage/MFI" || fail "identity directory"
     copy "$SD/bin/cp-view" "$stage/cp-view" "@VIEW@" 700 || fail "viewer"
@@ -119,23 +159,42 @@ case "$action" in
     copy "$SD/fs0-pages.bin" "$stage/wait.bin" "@PAGES@" 600 || fail "pages"
     copy "$SD/install-card/files/program/aa-mic" "$stage/aa-mic" "@MIC@" 700 || fail "microphone"
     copy "$SD/installed.sh" "$stage/installed.sh" "@START@" 700 || fail "launcher"
-    for f in MFI/certificate.p7b MFI/identity.pk8 display.conf; do
-        copy "$SD/$f" "$stage/$f" "$(sum "$SD/$f")" 600 || fail "private configuration"
+    for f in certificate.p7b identity.pk8; do
+        copy "$identity/$f" "$stage/MFI/$f" "$(sum "$identity/$f")" 600 || fail "private identity"
     done
+    copy "$SD/display.conf" "$stage/display.conf" "$(sum "$SD/display.conf")" 600 || fail "display settings"
     echo MMI-wired-v1 > "$stage/owner" && known "$stage" || fail "installation marker"
-    write_flash
-    [ "$(sum "$factory")" = "$stock" ] ||
-        copy "$start" "$factory" "$stock" 755 || fail "factory backup"
-    copy "$tmp/start" "$next" "$combined" 755 || fail "stage startup"
-    [ "$(sum "$start")" = "$stock" ] && absent "$dest" || fail "target changed"
-    mv "$stage" "$dest" || fail "publish app"
+    if [ "$current" != "$combined" ]; then
+        copy "$start" "$tmp/before" "$current" 600 || fail "save current startup"
+        write_flash
+        [ "$(sum "$factory")" = "$stock" ] ||
+            copy "$start" "$factory" "$stock" 755 || fail "factory backup"
+        copy "$tmp/start" "$next" "$combined" 755 || fail "stage startup"
+    fi
+    [ "$(sum "$start")" = "$current" ] && absent "$old" || fail "target changed"
+    # Both directory renames are on one filesystem. Defer signals until
+    # either the new startup is verified or the exit handler rolls back.
+    trap '' 1 2 15
+    if [ "$replacing" = yes ]; then
+        known "$dest" && mv "$dest" "$old" || fail "cannot retain previous app"
+        saved=yes
+    fi
+    absent "$dest" && mv "$stage" "$dest" || fail "cannot publish app"
     created=no
-    mv "$next" "$start" || fail "startup unchanged, select Remove CarPlay"
-    pending=no
-    if [ "$(sum "$start")" != "$combined" ] || [ "$(read_sum /lsd/lsd.sh)" != "$combined" ]; then
-        copy "$factory" "$next" "$stock" 755 && mv "$next" "$start" &&
-            [ "$(sum "$start")" = "$stock" ] || fail "check factory startup before restarting"
-        fail "Audi startup restored, select Remove CarPlay to clean up"
+    published=yes
+    if [ "$current" != "$combined" ]; then
+        mv "$next" "$start" || fail "startup unchanged"
+        pending=no
+        if [ "$(sum "$start")" != "$combined" ] || [ "$(read_sum /lsd/lsd.sh)" != "$combined" ]; then
+            copy "$tmp/before" "$next" "$current" 755 && mv "$next" "$start" &&
+                [ "$(sum "$start")" = "$current" ] || fail "check startup before restarting"
+            fail "previous startup restored"
+        fi
+    fi
+    published=no
+    saved=no
+    if [ "$replacing" = yes ]; then
+        known "$old" && rm -rf "$old" || fail "installed, previous files retained"
     fi
     status "CarPlay installed. Restart MMI, wait one minute, hold BACK for two seconds."
     ;;
@@ -145,14 +204,8 @@ case "$action" in
         [ "$(sum "$source")" = "$stock" ] || source=$SD/carplay-backup/lsd.sh
         [ "$(sum "$source")" = "$stock" ] || fail "no verified factory startup"
         cat "$SD/boot-hook.sh" "$source" > "$tmp/expected" || fail "cannot verify installed startup"
-        if [ "$(sum "$tmp/expected")" != "$current" ]; then
-            # Complete stock + v1 startup checksums, including both shipped
-            # launcher revisions. Never accept a marker or prefix alone.
-            case "$current" in
-                "518639127 3325"|"2670102738 3325") ;;
-                *) fail "unknown startup, use original install card" ;;
-            esac
-        fi
+        combined=$(sum "$tmp/expected") || fail "cannot read expected startup"
+        recognized || fail "unknown startup, use original install card"
         write_flash
         copy "$source" "$next" "$stock" 755 || fail "stage original"
         [ "$(sum "$start")" = "$current" ] && mv "$next" "$start" || fail "restore startup"
@@ -164,11 +217,20 @@ case "$action" in
         rm -f "$factory" || fail "Audi restored, backup retained"
     fi
     mount | grep " $disk " >/dev/null || fail "Audi restored, disk unavailable"
-    if ! absent "$dest"; then
-        known "$dest" && absent "$stage" || fail "Audi restored, unrecognized disk files preserved"
-        write_disk
-        known "$dest" && rm -rf "$dest" || fail "Audi restored, disk cleanup failed"
-    fi
+    # Also handle a power loss between the two directory renames.
+    for dir in "$dest" "$old" "$stage"; do
+        absent "$dir" && continue
+        known "$dir" || fail "Audi restored, unrecognized disk files preserved"
+        if [ "$disk_rw" = no ]; then
+            if (set -C; : > "$disk/.mmi-carplay-write-test") 2>/dev/null; then
+                rm -f "$disk/.mmi-carplay-write-test" || fail "media write test"
+            else
+                mount -uw "$disk" || fail "cannot remount media disk"
+                disk_rw=yes
+            fi
+        fi
+        known "$dir" && rm -rf "$dir" || fail "Audi restored, disk cleanup failed"
+    done
     status "CarPlay removed. Audi startup restored. Restart the MMI."
     ;;
 *) fail "unknown operation" ;;

@@ -120,7 +120,10 @@ fi
 export MMI_BACKUP_SD="$SD"
 if [ -f "$SD/combined-menu.tag" ]; then
     echo combined > combined.tag || fail "RAM marker"
-    if [ -s "$SD/MFI/certificate.p7b" ] && [ -s "$SD/MFI/identity.pk8" ]; then
+    installed_id=/mnt/mediadisk/mmi-carplay-wired/MFI
+    if { [ -s "$SD/MFI/certificate.p7b" ] && [ -s "$SD/MFI/identity.pk8" ]; } ||
+       { [ -f "$SD/ami-wired.tag" ] && [ -f installed.tag ] &&
+         [ -s "$installed_id/certificate.p7b" ] && [ -s "$installed_id/identity.pk8" ]; }; then
         echo ready > identity.tag || fail "RAM marker"
     fi
 fi
@@ -146,6 +149,7 @@ fi
 [ -f combined.tag ] && [ -f "$SD/combined-menu.tag" ] || exit "$rc"
 case "$rc" in
     23|24) [ -f manage.tag ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ] || fail "installer"
+        [ "$rc" != 24 ] || [ ! -f "$SD/ami-wired.tag" ] || fail "use recovery card for removal"
         /bin/ksh ./disk.sh "$SD" "$rc"
         result=$?
         if [ -f "$SD/ami-wired.tag" ]; then

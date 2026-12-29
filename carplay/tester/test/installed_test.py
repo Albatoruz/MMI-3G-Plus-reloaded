@@ -45,6 +45,14 @@ def test(root, real):
     tools.mkdir()
     (tools/"mount").write_text(f'#!/bin/sh\n[ "$#" = 0 ] || exit 77\necho "dev {flash} rw"\necho "dev {disk} rw"\necho "tmp {ram} rw"\n')
     (tools/"mount").chmod(0o700)
+    (tools/"mv").write_text("""#!/bin/sh
+case "$1" in
+    */.mmi-carplay-wired-new) [ "$FAIL_MV" != app ] || exit 77 ;;
+    */lsd.sh.carplay-new) [ "$FAIL_MV" != startup ] || exit 77 ;;
+esac
+exec /bin/mv "$@"
+""")
+    (tools/"mv").chmod(0o700)
     env=dict(os.environ, PATH=str(tools)+":/usr/bin:/bin")
     pages=b"pages"
     viewer=b"""#!/bin/sh
@@ -78,6 +86,12 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
         else:
             manager = manager.replace(expected,cksum(previous))
         old_starts.append(previous)
+    v2=(sd/"boot-hook.sh").read_text().replace(cksum((sd/"installed.sh").read_bytes()),"4277248685 2018").encode()+factory
+    if real:
+        assert cksum(v2)=="486481324 3791"
+    else:
+        manager=manager.replace("486481324 3791",cksum(v2))
+    old_starts.append(v2)
     for name in ("installed.sh","boot-hook.sh"):
         f=sd/name
         before=cksum(f.read_bytes())
@@ -115,7 +129,15 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     assert installed==(sd/"boot-hook.sh").read_bytes()+factory
     assert backup.read_bytes()==factory==(sd/"carplay-backup/lsd.sh").read_bytes()
     assert (app/"MFI/identity.pk8").stat().st_mode & 0o077 == 0
-    act(23,False)
+    # Same-build reinstall replaces the program without writing flash.
+    env["FAIL_MV"]="startup"
+    (app/"mmi-wired").write_bytes(b"old")
+    (sd/"MFI/identity.pk8").unlink()
+    act(23)
+    assert (app/"mmi-wired").read_bytes()==receiver
+    assert (app/"MFI/identity.pk8").read_bytes()==b"dummy"
+    (sd/"MFI/identity.pk8").write_bytes(b"dummy")
+    del env["FAIL_MV"]
     if not real:
         sd.rename(root/"disconnected")
         app.rename(disk/"delayed")
@@ -140,10 +162,13 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
         assert (watch/"back-seen").exists() and (watch/"tried").exists()
         print("PASS Audi startup, delayed disk, input retry, SD-free launch and cleanup")
     start.write_bytes(installed+b"other")
+    act(23,False)
     act(24,False)
     assert start.read_bytes()==installed+b"other"
     start.write_bytes(installed)
     (app/"foreign").touch()
+    act(23,False)
+    assert start.read_bytes()==installed
     act(24,False)
     assert (app/"foreign").exists() and start.read_bytes()==factory
     (app/"foreign").unlink()
@@ -155,9 +180,33 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     for previous in old_starts:
         act(23)
         start.write_bytes(previous)
+        (app/"mmi-wired").write_bytes(b"old")
+        (app/"MFI/identity.pk8").write_bytes(b"previous identity")
+        for failure in ("app","startup"):
+            env["FAIL_MV"]=failure
+            act(23,False)
+            assert start.read_bytes()==previous and (app/"mmi-wired").read_bytes()==b"old"
+            assert list(disk.iterdir())==[app]
+        del env["FAIL_MV"]
+        act(23)
+        assert start.read_bytes()==installed and (app/"mmi-wired").read_bytes()==receiver
+        assert (app/"MFI/identity.pk8").read_bytes()==b"previous identity"
+        assert backup.read_bytes()==factory==(sd/"carplay-backup/lsd.sh").read_bytes()
+        act("rescue")
+        assert start.read_bytes()==factory and not app.exists()
+        act(23)
+        start.write_bytes(previous)
         act(24)
         assert start.read_bytes()==factory and not app.exists()
-    print("PASS exact previous wired hook removal")
+    # Power loss after moving the existing app aside, before publishing.
+    act(23)
+    shutil.copytree(app, disk/".mmi-carplay-wired-new")
+    app.rename(disk/".mmi-carplay-wired-old")
+    act(23,False)
+    act("rescue")
+    assert start.read_bytes()==factory and not list(disk.iterdir())
+    print("PASS recovery from an interrupted directory swap")
+    print("PASS three previous releases, same-version reinstall, rollback, identity and recovery")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 

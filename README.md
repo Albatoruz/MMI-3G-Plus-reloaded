@@ -131,7 +131,7 @@ full backup and a separate recovery plan. Do not interrupt power during writes.
 
 1. This installer accepts the inspected 9411 startup and menu file pair only.
    It verifies `lsd.sh` and `lsd.jxe` by checksum. It refuses an existing App
-   Connect installation, an unknown startup file or an occupied destination.
+   Connect installation, an unknown startup file or unrecognized app files.
    The Android Auto installer remains separate. These installs cannot coexist.
 2. On the main SD card, set `display.conf` and supply your own authorized
    identity in `MFI/`. **Installation copies the certificate and private key
@@ -145,9 +145,8 @@ full backup and a separate recovery plan. Do not interrupt power during writes.
    release** to start projection. Connect the unlocked iPhone to AMI USB.
    The shortcut uses the physical MMI button. There is no new Java menu item.
    Disconnect the phone or try MENU to end the session.
-5. To uninstall, exit CarPlay, reinsert the same main card and choose
-   **Remove CarPlay → Confirm removal**. Alternatively use the matching
-   recovery card. Check `status.txt` and restart the MMI after successful removal.
+5. To uninstall, exit CarPlay and insert the separate **CarPlay recovery
+   card**. Removal begins automatically. Check `status.txt` and restart the MMI after successful removal.
    If a check fails, keep the backup and read the reported reason before retrying.
 
 The installer verifies copies in a staging directory and backs up the stock
@@ -159,11 +158,12 @@ launcher and retries the BACK listener if the input channel is unavailable.
 Session state and diagnostics stay in RAM. Removal restores Audi startup
 first and preserves unrecognized disk files.
 
-**Upgrading from the first installer** requires removal and reinstallation.
-Use the updated card to remove CarPlay, check for successful removal and
-restart the MMI without the card. Once the Audi menu works normally, insert
-the card again and install CarPlay. Keep the matching recovery card for
-each version until the transition is complete.
+**To upgrade or reinstall**, choose **Install CarPlay** and confirm. The
+installer replaces recognized earlier wired releases in one pass. It keeps
+the installed identity and original Audi startup backup, applies the card’s
+`display.conf` and skips rewriting startup if the hook already matches.
+Keep power on until the result appears. After success, remove the card and
+restart once. Use the separate recovery card only to uninstall.
 
 ### Run a session
 
@@ -298,7 +298,7 @@ the knob in the SD menu. See [Run a session](#run-a-session) for the phone steps
 |---|---|
 | **Close** | Default selection. Return to Audi. |
 | **Extract FS0** | Save a private flash image to the card. Optional for CarPlay. |
-| **Install CarPlay** / **Remove CarPlay** | Confirm a persistent install or restore Audi startup. |
+| **Install CarPlay** | Install wired CarPlay or replace an earlier installation. |
 | **Install Android Auto** | Start the separate permanent Android Auto installer. |
 
 ### Acknowledgements

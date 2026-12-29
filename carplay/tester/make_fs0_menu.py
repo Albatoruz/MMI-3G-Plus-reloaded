@@ -23,16 +23,15 @@ def page(n, combined=False, wired=False):
     d.rectangle((44, 74, 755, 76), accent)
     menu = combined and n in (0, 1, 13, 14)
     if wired and (menu or n in (25,26,31,32,33,34)):
-        installed = n in (26,31,32,33,34)
         selected = {0:0,1:1,13:2,25:2,26:2,14:3,31:0,32:1,33:2,34:3}[n]
         names = ("Close","Extract FS0",
-                 "Remove CarPlay" if installed else "Install CarPlay","Install Android Auto")
+                 "Install CarPlay","Install Android Auto")
         for i,name in enumerate(names):
             y = 90 + i*62
             d.rectangle((44,y,755,y+47), "#b52d29" if i==selected else "#243140")
             label(68,y+6,name,25)
         label(44,360,("Return to Audi","Save a private flash image on the card",
-              "Restore Audi startup and remove the app" if installed else "Start without SD by holding BACK",
+              "Install or replace wired CarPlay",
               "Separate permanent installer")[selected],20,muted)
     elif wired and n in (19,20,21):
         label(44,103,("CarPlay installed","CarPlay removed","CarPlay action failed")[n-19],34)
@@ -66,12 +65,12 @@ def page(n, combined=False, wired=False):
         label(44, 355, ("Test the hotspot with Safari", "Connect via AMI USB",
               "Remove receiver from the media disk" if installed else "Save receiver to the media disk")[selected], 21, muted)
     elif n in (27, 28, 29, 30):
-        remove = n >= 29
+        remove = not wired and n >= 29
         label(44, 95, "Remove CarPlay?" if remove else "Install CarPlay?", 34)
         label(44, 152, "Keep power on and leave the SD card inserted.", 22)
         if wired:
             label(44, 187, "Restore Audi startup and delete the installed app." if remove else
-                  "Changes Audi startup. Copies your identity to disk.", 21, muted)
+                  "Replaces existing CarPlay and changes Audi startup.", 21, muted)
         else:
             label(44, 187, "Only the CarPlay folder is removed." if remove else
                   "Launch from SD. Wireless is still a connection test.", 21, muted)

@@ -17,8 +17,8 @@ a recovery plan. Prepare another blank FAT32 card with only the CONTENTS of
 carplay-recovery/ at its root. Keep that card out of the MMI unless removing
 CarPlay. Inserting that separate card automatically attempts removal.
 
-To update the previous launcher, first remove CarPlay and confirm success.
-Restart without the card. Wait for the Audi menu, then install again.
+Choose Install CarPlay for a new installation or to replace an older one.
+Reinstalling keeps the installed identity and applies this card's display.conf.
 If BACK fails, insert the main card before restarting, select Close and
 check carplay-startup.txt.
 
@@ -29,8 +29,8 @@ check carplay-startup.txt.
    Retain this card, including carplay-backup/lsd.sh, for removal.
 3. After success remove the card and restart. Wait at least one minute.
    Hold BACK for 2 to 6 seconds and release. Connect the iPhone over USB.
-4. To remove, exit projection, reinsert the same card and choose Remove
-   CarPlay. Confirm and wait for the result. Restart after removal.
+4. To uninstall, exit projection and insert the separate CarPlay recovery
+   card. Removal starts automatically. Wait for success and restart.
    The recovery card also requires the MMI SD script runner to work.
 
 Verify Audi menu and camera operation before driving. Never share private
