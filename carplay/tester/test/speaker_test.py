@@ -34,3 +34,35 @@ with tempfile.TemporaryDirectory() as work:
             assert wav.getparams()[:4] == (1, 2, 16000, count*4)
             assert wav.readframes(count*4) == struct.pack("<4h", -16384, 16383, 1024, -4)*count
     print("PASS mono PCM, gain, silence, clip boundary, output failure and player cleanup")
+
+    live = root / "stream"
+    subprocess.run(["gcc", "-std=gnu99", "-O2", "-pthread", "-I", shared,
+                    native/"test/live_speaker.c", "-o",live],check=True)
+    # Keep stdin open during playback, as the viewer does between prompts.
+    import io
+    import threading
+    with subprocess.Popen([live], cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        pcm = samples*16000
+        def supply():
+            proc.stdin.write(pcm)
+            proc.stdin.flush()
+        writer = threading.Thread(target=supply,daemon=True)
+        writer.start()
+        timer = threading.Timer(9,proc.kill)
+        timer.start()
+        try:
+            recording = proc.stdout.read(44+len(pcm))
+            writer.join(1)
+            assert not writer.is_alive()
+            proc.stdin.close()
+            assert proc.wait(2)==0, proc.stderr.read()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+        assert b"PCM stream past one second" in proc.stderr.read()
+        with wave.open(io.BytesIO(recording)) as wav:
+            assert wav.getparams()[:3]==(1,2,16000)
+            assert wav.readframes(64000)==struct.pack("<4h",-16384,16383,1024,-4)*16000
+    print("PASS four seconds of continuous PCM, one player, ring wrap, seek and reread")

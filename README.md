@@ -181,9 +181,15 @@ on button presses underneath the projection.
 | Track buttons | Next or previous track |
 | MENU, RADIO, MEDIA, TEL or CAR | Exit projection |
 
-Playback uses Audi’s io-media player with up to one second of mono audio
-buffered per clip in RAM. Expect delay and possible gaps, especially with
-music. Playback may temporarily replace radio or Bluetooth audio. Check
+The installed receiver requests up to **15 fps at 800×480** to reduce
+software decoding work. The actual frame rate depends on the phone and MMI.
+
+Playback uses Audi’s io-media player with one continuous virtual WAV stream
+at 16 kHz mono. The speaker buffers up to 200 ms of new samples in RAM.
+If the MMI rejects the stream, the previous clip player can still produce
+gaps about once a second. Look for `PCM stream past one second` or
+`PCM stream fallback` in the session report. Playback may temporarily
+replace radio or Bluetooth audio. Check
 that Audi audio returns after disconnecting. The session ends after ten
 minutes. Verify the stock menu and reversing camera before driving.
 
@@ -266,7 +272,7 @@ names, elapsed connection checkpoints and viewer exit reasons without phone
 identifiers or pairing records.
 
 The installer reports its result in `status.txt` on the SD card. The running
-app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v4/carplay.log` until
+app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v5/carplay.log` until
 the next session or restart. A playback request in the trace cannot confirm
 that the speakers produced sound.
 

@@ -15,7 +15,8 @@ mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
 # in RAM. Never copy a process list, firmware, identity or raw session log.
 boot_snapshot() (
     D=/mnt/mediadisk/mmi-carplay-wired
-    W=$RAM/mmi-cp-watch-v4
+    W=$RAM/mmi-cp-watch-v5
+    [ -d "$W" ] || W=$RAM/mmi-cp-watch-v4
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v3
     [ -d "$W" ] || W=$RAM/mmi-cp-watch
     check() {
@@ -29,8 +30,8 @@ boot_snapshot() (
     }
     check active-startup matches /lsd/lsd.sh /mnt/efs-system/lsd/lsd.sh
     check legacy-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
-    check previous-hook grep -q '^# MMI-wired-v3' /lsd/lsd.sh
-    check current-hook grep -q '^# MMI-wired-v4' /lsd/lsd.sh
+    check previous-hook grep -q '^# MMI-wired-v4' /lsd/lsd.sh
+    check current-hook grep -q '^# MMI-wired-v5' /lsd/lsd.sh
     check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
     check back-seen test -f "$W/back-seen"
     if [ -f "$W/back-state" ]; then
@@ -75,6 +76,8 @@ session_events() {
         while IFS= read -r event; do
             case "$event" in
                 "Installed wired session"|"Opening display"|"Display open failed"|"Waiting screen shown"|"No input reader"|"First frame decoded"|"Session timeout"|"Input or display exit"|\
+                "PCM stream opened"|"PCM stream past one second"|"PCM stream stalled"|"PCM stream fallback"|"PCM media playback requested"|\
+                "PCM media player failed"|"PCM staging failed"|"PCM pipe full or short write"|"Audio output unavailable"|"Audio helper launch failed"|\
                 "Wheel detected"|"Select detected"|"Key detected"|"Wheel sent"|"Button sent"|"Release sent"|"Maps requested"|"Control send failed"|\
                 "Phone requested Audi"|"iAP2 link closed"|"Control pipe closed"|"Receiver pipe closed or invalid"|"Viewer signalled"|"Viewer error"|"Viewer returned"|\
                 "Session completed"|"Session failed"|"Session interrupted"|\

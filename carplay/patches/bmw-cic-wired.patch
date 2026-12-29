@@ -513,7 +513,7 @@ index 0000000..4679e85
 +#endif
 +    ac.name = "MMI"; ac.model = "MMI 3G Plus"; ac.manufacturer = "Audi";
 +    ac.storage_dir = argv[2]; ac.knob_primary = true;
-+    ac.max_fps = 30;
++    ac.max_fps = 15;
 +    ac.microphone = !strcmp(argv[3], "mic");
 +    ac.entertainment_sample_rate = 48000;
 +#ifdef __QNX__
