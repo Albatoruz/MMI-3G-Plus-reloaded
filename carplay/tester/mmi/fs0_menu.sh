@@ -11,6 +11,49 @@ fail() { status "STOPPED: $*"; exit 1; }
 [ -f "$SD/bin/cp-view" ] || exit 1
 [ -f /etc/pci-3g_9411.cfg ] || fail "requires MMI 3G Plus 9411"
 mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
+# Snapshot before opening the menu. A failed launch leaves evidence only
+# in RAM. Never copy a process list, firmware, identity or raw session log.
+boot_snapshot() (
+    D=/mnt/mediadisk/mmi-carplay-wired
+    W=$RAM/mmi-cp-watch
+    check() {
+        label=$1
+        shift
+        if "$@"; then echo "$label yes"; else echo "$label no"; fi
+    }
+    matches() {
+        [ -f "$1" ] && [ -f "$2" ] &&
+        a=$(cksum < "$1") && b=$(cksum < "$2") && [ "$a" = "$b" ]
+    }
+    check media-owner test -f "$D/owner"
+    check installed-launcher matches "$D/installed.sh" "$SD/installed.sh"
+    check installed-viewer matches "$D/cp-view" "$SD/bin/cp-view"
+    check executable test -x "$D/cp-view"
+    check input-channel test -r /dev/ipc/ch8
+    check watch-directory test -d "$W"
+    check copied-launcher matches "$W/start.sh" "$SD/installed.sh"
+    check copied-listener matches "$W/waiter" "$SD/bin/cp-view"
+    check session-directory test -d "$RAM/mmi-cp-test"
+    check install-lock test -d "$RAM/mmi-cp-install"
+    check menu-lock test -d "$R"
+    check app-connect test -f /mnt/efs-system/mmi3gplus/enabled
+    names=$(pidin -F "%n" 2>/dev/null) || names=
+    if [ -n "$names" ]; then
+        for proc in waiter cp-view mmi-wired; do
+            echo "$names" | grep "$proc" >/dev/null && echo "$proc running" || echo "$proc absent"
+        done
+    else
+        echo "process check unavailable"
+    fi
+    if [ -f "$W/carplay.log" ]; then
+        for event in "Installed wired session" "Opening display" "Display open failed" "Waiting screen shown" "No input reader" "First frame decoded" "Session timeout" "Input or display exit"; do
+            grep "^$event$" "$W/carplay.log" >/dev/null && echo "$event"
+        done
+    fi
+)
+if [ -f "$SD/ami-wired.tag" ] && [ ! -L "$SD/carplay-startup.txt" ]; then
+    boot_snapshot > "$SD/carplay-startup.txt" 2>/dev/null || :
+fi
 if [ -f /mnt/efs-system/mmi3gplus/enabled ]; then
     [ -f "$SD/ami-wired.tag" ] && [ -f /mnt/efs-persist/mmi3gplus/aa-disabled ] ||
         fail "App connect already installed. Switch Android Auto off in Setup and restart MMI."

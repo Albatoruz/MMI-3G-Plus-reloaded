@@ -223,6 +223,11 @@ projection. The renderer currently supports only 800×480.
   tests simulate the audio devices. Microphone and camera handoff still need
   in-car verification.
 
+If BACK does nothing, insert the main SD card **before restarting again**.
+Choose **Close** and wait for Audi to return. Check `carplay-startup.txt` on
+the card for the listener, installed files and last session milestones.
+Inserting the card again replaces this report.
+
 The installer reports its result in `status.txt` on the SD card. The running
 app keeps the session trace in `/fs/tmpfs/mmi-cp-watch/carplay.log` until
 the next session or restart. A playback request in the trace cannot confirm

@@ -1,0 +1,29 @@
+"""Simulate inserting the main card after a failed BACK launch."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+menu = (Path(__file__).resolve().parents[1]/"mmi/fs0_menu.sh").read_text()
+snapshot = menu[menu.index("boot_snapshot()"):menu.index("if [ -f /mnt/efs-system")]
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    watch = root/"mmi-cp-watch"
+    for folder in ("disk", "bin", "mmi-cp-watch"):
+        (root/folder).mkdir()
+    for name in ("ami-wired.tag", "installed.sh", "disk/installed.sh", "bin/cp-view"):
+        (root/name).touch()
+    snapshot = snapshot.replace("/mnt/mediadisk/mmi-carplay-wired", "disk")
+    def run():
+        subprocess.run(["sh", "-c", """SD=. RAM=. R=./mmi-fs0
+pidin() { echo private-process-name; [ ! -f waiter-running ] || echo ./waiter; }
+""" + snapshot], cwd=root, check=True)
+        return (root/"carplay-startup.txt").read_text()
+    report = run()
+    assert "copied-listener no" in report and "waiter absent" in report
+    (watch/"waiter").touch()
+    (root/"waiter-running").touch()
+    (watch/"carplay.log").write_text("Opening display\nprivate-message\nDisplay open failed\n")
+    report = run()
+    assert "copied-listener yes" in report and "waiter running" in report
+    assert "Display open failed" in report and "private" not in report
+    print("PASS startup snapshot, listener detection and log filtering")
