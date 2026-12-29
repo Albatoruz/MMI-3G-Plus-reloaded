@@ -21,7 +21,14 @@ valid() {
     [ -s "$D/MFI/certificate.p7b" ] && [ -s "$D/MFI/identity.pk8" ]
 }
 echo checking-files > phase
-valid || exit 1
+# Media metadata can appear before all files are readable during startup.
+tries=0
+until valid; do
+    tries=$((tries+1))
+    [ "$tries" -lt 12 ] || { echo validation-failed > phase; exit 1; }
+    sleep 5
+done
+mkdir "$R/lockdown" || exit 1
 # Run only the input listener from RAM, so it never pins the disk during removal.
 cp "$D/cp-view" waiter && chmod 700 waiter && [ "$(sum waiter)" = "@VIEW@" ] || exit 1
 unset MMI_DISK_RECEIVER MMI_CP_MIC MMI_BACKUP_SD
@@ -40,13 +47,15 @@ while [ -f "$D/owner" ]; do
     echo back-released > phase
     echo triggered > back-seen
     [ ! -d /fs/tmpfs/mmi-cp-install ] && [ ! -d /fs/tmpfs/mmi-fs0 ] && [ ! -f /mnt/efs-system/mmi3gplus/enabled ] || continue
-    valid || exit 1
+    valid || { echo validation-failed > phase; exit 1; }
     mkdir "$session" || continue
     echo preparing-session > phase
     (
         cd "$session" || exit 1
         trap 'cd /; rm -rf "$session"' 0
-        mkdir state state/lockdown || exit 1
+        # Keep USB trust for retries during this boot only. Never copy it
+        # to the SD card, media disk or diagnostics.
+        mkdir state && ln -s "$R/lockdown" state/lockdown || exit 1
         for f in MFI mmi-wired aa-mic wait.bin; do
             ln -s "$D/$f" "$f" || exit 1
         done

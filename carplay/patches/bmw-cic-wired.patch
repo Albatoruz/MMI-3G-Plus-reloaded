@@ -959,10 +959,10 @@ index 0000000..4f99da6
 +#endif
 diff --git a/cpl/mmi/tests/phone.py b/cpl/mmi/tests/phone.py
 new file mode 100644
-index 0000000..ff6ce46
+index 0000000..c245957
 --- /dev/null
 +++ b/cpl/mmi/tests/phone.py
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,404 @@
 +"""Simulated wired phone. All state is temporary, all sockets local."""
 +
 +import contextlib
@@ -1040,7 +1040,7 @@ index 0000000..ff6ce46
 +    if mode in ("first", "denied", "repair"):
 +        assert request(s, "GetValue", Value=public)["Key"] == "DevicePublicKey"
 +        if mode == "first":
-+            for error in ("PasswordProtected", "PairingDialogResponsePending"):
++            for error in ("PasswordProtected", "PairingDialogResponsePending", "ConnectionFailed"):
 +                request(s, "Pair", Error=error)
 +                s = connect()
 +        if mode == "denied":
@@ -1054,6 +1054,9 @@ index 0000000..ff6ce46
 +            "RootCertificate",
 +            "HostCertificate",
 +        }
++    if mode == "first":
++        request(s, "StartSession", Error="ConnectionFailed")
++        s = connect()
 +    session = request(s, "StartSession", SessionID="unit", EnableSessionSSL=True)
 +    saved = plistlib.loads((state / "lockdown/sim.plist").read_bytes())
 +    for key in ("HostID", "SystemBUID"):
@@ -1282,6 +1285,14 @@ index 0000000..ff6ce46
 +            assert "Waiting for USB" in phases
 +            if mode != "mux-only":
 +                assert "USB mux and NCM open" in phases, phases
++                if mode=="first":
++                    assert "USB unlock required" in phases and "USB trust pending" in phases
++                    assert "USB trust accepted" in phases
++                    assert "USB trust reconnect" in phases and "USB session reconnect" in phases
++                if mode=="repair":
++                    assert "USB cached pairing rejected" in phases and "USB trust accepted" in phases
++                if mode=="reconnect":
++                    assert "USB cached pairing loaded" in phases and "USB trust requested" not in phases
 +                if mode=="denied":
 +                    assert "USB trust declined" in phases
 +                elif mode=="network-down":
@@ -1844,7 +1855,7 @@ index 0000000..7c82999
 +#endif
 +#endif
 diff --git a/cpl/src/wired/iphone_wired.c b/cpl/src/wired/iphone_wired.c
-index 4dc5a3e..6c050ed 100644
+index 4dc5a3e..12b9141 100644
 --- a/cpl/src/wired/iphone_wired.c
 +++ b/cpl/src/wired/iphone_wired.c
 @@ -1,4 +1,5 @@
@@ -1853,22 +1864,122 @@ index 4dc5a3e..6c050ed 100644
 
  #include <stddef.h>
  #include <stdio.h>
-@@ -179,6 +180,7 @@ static int pair(struct wired *w, const struct iphone_wired_config *cfg, struct p
+@@ -175,27 +176,37 @@ static int open_lockdown(struct wired *w, const struct iphone_wired_config *cfg,
+ static int pair(struct wired *w, const struct iphone_wired_config *cfg, struct pair_record *pr,
+                 const char *path, int64_t deadline)
+ {
+-    int told_unlock = 0, told_trust = 0;
++    int told_unlock = 0, told_trust = 0, retried = 0;
      for (;;) {
          const char *err = lockdown_pair(w->ld, pr);
          if (!err) {
-+            ami_progress(36, "USB trust accepted");
++            ami_progress(34, "USB trust accepted");
              LOGI(TAG, "paired");
-             return pair_record_save(pr, path);
+-            return pair_record_save(pr, path);
++            int saved = pair_record_save(pr, path);
++            if (saved != 0) ami_progress(39, "USB pairing save failed");
++            return saved;
          }
-@@ -189,6 +191,7 @@ static int pair(struct wired *w, const struct iphone_wired_config *cfg, struct p
+         if (strcmp(err, "PairingDialogResponsePending") == 0) {
++            if (!told_trust) ami_progress(33, "USB trust pending");
+             if (!told_trust++)
+                 LOGI(TAG, "tap \"Trust\" on the iPhone to pair with this accessory");
+         } else if (strcmp(err, "PasswordProtected") == 0) {
++            if (!told_unlock) ami_progress(32, "USB unlock required");
              if (!told_unlock++)
                  LOGI(TAG, "unlock the iPhone to pair with this accessory");
++        } else if (!strcmp(err, "ConnectionFailed") && !retried++ && usbmux_alive(w->mux)) {
++            ami_progress(33, "USB trust reconnect");
          } else if (strcmp(err, "UserDeniedPairing") == 0) {
 +            ami_progress(39, "USB trust declined");
              LOGE(TAG, "the iPhone's user declined to trust this accessory");
              return -1;
          } else {
++            ami_progress(39, "USB pair request failed");
+             LOGE(TAG, "pairing failed: %s", err);
+             return -1;
+         }
+         if (now_ms() >= deadline || (cfg->cancelled && cfg->cancelled(cfg->user))) {
++            ami_progress(39, "USB pairing timed out");
+             LOGE(TAG, "gave up waiting for the iPhone to pair");
+             return -1;
+         }
+@@ -235,9 +246,14 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+
+     snprintf(dir, sizeof(dir), "%s/lockdown", cfg->state_dir);
+     mkdir(dir, 0700);
++    ami_progress(36, "USB host identity");
+     if (system_buid(dir, buid) != 0)
+         goto fail;
+-    if (!(w->mux = usbmux_start(usb, 5000)) || open_lockdown(w, cfg, label, out) != 0)
++    ami_progress(36, "USB mux starting");
++    if (!(w->mux = usbmux_start(usb, 5000)))
++        goto fail;
++    ami_progress(36, "USB lockdown connecting");
++    if (open_lockdown(w, cfg, label, out) != 0)
+         goto fail;
+     copy_value(w->ld, "DeviceName", out->name, sizeof(out->name));
+     copy_value(w->ld, "ProductVersion", out->ios, sizeof(out->ios));
+@@ -247,7 +263,9 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+     int repaired = 0;
+     for (;;) {
+         if (pair_record_load(&pr, path) != 0) {
++            ami_progress(36, "USB device key requested");
+             struct pl *key = lockdown_get_value(w->ld, NULL, "DevicePublicKey");
++            if (key && key->type == PL_DATA) ami_progress(31, "USB preparing new pairing");
+             int ok = key && key->type == PL_DATA &&
+                      pair_record_generate(&pr, key->data, key->len, buid) == 0;
+             pl_free(key);
+@@ -255,10 +273,26 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+                 LOGE(TAG, "could not make a pair record for the phone");
+                 goto fail;
+             }
++            /* Slow SH4 setup must leave time for the human response. */
++            if (deadline < now_ms() + 60000) deadline = now_ms() + 60000;
++            ami_progress(33, "USB trust requested");
+             if (pair(w, cfg, &pr, path, deadline) != 0)
+                 goto fail;
++        } else {
++            ami_progress(34, "USB cached pairing loaded");
+         }
++        ami_progress(34, "USB session starting");
+         const char *err = lockdown_start_session(w->ld, &pr);
++        /* A phone may close the pairing socket when Trust is accepted.
++         * Reopen once on this same mux without changing authentication. */
++        if (err && !strcmp(err, "ConnectionFailed") && usbmux_alive(w->mux) &&
++            now_ms() < deadline && !(cfg->cancelled && cfg->cancelled(cfg->user))) {
++            ami_progress(34, "USB session reconnect");
++            lockdown_close(w->ld);
++            if (!(w->ld = lockdown_open(w->mux, label, 5000)))
++                goto fail;
++            err = lockdown_start_session(w->ld, &pr);
++        }
+         if (!err)
+             break;
+         /* CarPlayController: a record the phone rejects is cleared and
+@@ -266,6 +300,7 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+         if ((strcmp(err, "InvalidHostID") == 0 || strcmp(err, "InvalidPairRecord") == 0) &&
+             !repaired++) {
+             LOGW(TAG, "the phone rejected the saved pair record (%s): pairing again", err);
++            ami_progress(36, "USB cached pairing rejected");
+             pair_record_free(&pr);
+             remove(path);
+             lockdown_close(w->ld);
+@@ -273,12 +308,14 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+                 goto fail;
+             continue;
+         }
++        ami_progress(39, "USB session rejected");
+         LOGE(TAG, "StartSession failed: %s", err);
+         goto fail;
+     }
+
+     uint16_t port;
+     int ssl;
++    ami_progress(34, "USB Carkit requested");
+     if (lockdown_start_service(w->ld, CARKIT_SERVICE, &port, &ssl) != 0)
+         goto fail;
+     if (!(w->service = usbmux_connect(w->mux, port, 5000))) {
 diff --git a/cpl/src/airplay/ap_net_lwip.c b/cpl/src/airplay/ap_net_lwip.c
 index c317e32..278a803 100644
 --- a/cpl/src/airplay/ap_net_lwip.c

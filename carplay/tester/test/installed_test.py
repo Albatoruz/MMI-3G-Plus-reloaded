@@ -63,7 +63,7 @@ if [ "$1" = --wait-back ]; then
     exit 0
 fi
 test -x ./mmi-wired && test -d state/lockdown && test -f MFI/identity.pk8 &&
-test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRACE"
+test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && echo projected >> "$MMI_CP_TRACE"
 """
     receiver=b"receiver"
     for name,value in {"bin/cp-view":viewer, "bin/mmi-wired":receiver,
@@ -86,12 +86,13 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
         else:
             manager = manager.replace(expected,cksum(previous))
         old_starts.append(previous)
-    v2=(sd/"boot-hook.sh").read_text().replace(cksum((sd/"installed.sh").read_bytes()),"4277248685 2018").encode()+factory
-    if real:
-        assert cksum(v2)=="486481324 3791"
-    else:
-        manager=manager.replace("486481324 3791",cksum(v2))
-    old_starts.append(v2)
+    for pin, expected in [("4277248685 2018","486481324 3791"), ("3090044674 2018","967645003 3791")]:
+        v2=(sd/"boot-hook.sh").read_text().replace(cksum((sd/"installed.sh").read_bytes()),pin).encode()+factory
+        if real:
+            assert cksum(v2)==expected
+        else:
+            manager=manager.replace(expected,cksum(v2))
+        old_starts.append(v2)
     for name in ("installed.sh","boot-hook.sh"):
         f=sd/name
         before=cksum(f.read_bytes())
@@ -160,6 +161,10 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
             raise AssertionError("installed session did not start or clean up")
         (root/"disconnected").rename(sd)
         assert (watch/"back-seen").exists() and (watch/"tried").exists()
+        assert (watch/"lockdown/paired").exists()
+        act("listen")
+        assert (watch/"lockdown/paired").exists()
+        print("PASS private RAM pairing retained after disconnect, no duplicate listener")
         print("PASS Audi startup, delayed disk, input retry, SD-free launch and cleanup")
     start.write_bytes(installed+b"other")
     act(23,False)
@@ -198,6 +203,22 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
         start.write_bytes(previous)
         act(24)
         assert start.read_bytes()==factory and not app.exists()
+    if not real:
+        # Simulate a later boot where no startup job claimed the directory.
+        # Move the first watch tree away without disturbing its shell.
+        watch.rename(ram/"prior-boot")
+        act(23)
+        before=start.read_bytes()
+        act("listen")
+        for _ in range(80):
+            if (watch/"back-seen").exists() and (watch/"lockdown/paired").exists() and not (ram/"mmi-cp-test").exists():
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("card could not restart the missing listener")
+        assert start.read_bytes()==before
+        act("rescue")
+        print("PASS missing boot listener relaunched without startup writes")
     # Power loss after moving the existing app aside, before publishing.
     act(23)
     shutil.copytree(app, disk/".mmi-carplay-wired-new")
@@ -206,7 +227,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     act("rescue")
     assert start.read_bytes()==factory and not list(disk.iterdir())
     print("PASS recovery from an interrupted directory swap")
-    print("PASS three previous releases, same-version reinstall, rollback, identity and recovery")
+    print("PASS four previous releases, same-version reinstall, rollback, identity and recovery")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 

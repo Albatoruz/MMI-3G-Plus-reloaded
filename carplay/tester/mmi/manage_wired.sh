@@ -53,7 +53,7 @@ known() {
 recognized() {
     [ "$current" = "$combined" ] && return 0
     case "$current" in
-        "518639127 3325"|"2670102738 3325"|"486481324 3791") return 0 ;;
+        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791") return 0 ;;
     esac
     return 1
 }
@@ -117,6 +117,21 @@ current=$(sum "$start") || fail "unknown startup file"
 status "Checking CarPlay. Keep power on." || exit 1
 
 case "$action" in
+listen)
+    # A missing boot job can be started once, without changing either
+    # filesystem. Compete for the same exclusive directory as the boot job.
+    watch=/fs/tmpfs/mmi-cp-watch
+    absent "$watch" || exit 0
+    [ ! -f "$flash/mmi3gplus/enabled" ] && known "$dest" || exit 1
+    [ "$(sum "$factory")" = "$stock" ] || exit 1
+    cat "$SD/boot-hook.sh" "$factory" > "$tmp/expected" || exit 1
+    [ "$(sum "$tmp/expected")" = "$current" ] || exit 1
+    copy "$dest/installed.sh" "$tmp/start.sh" "@START@" 700 || exit 1
+    mkdir "$watch" || exit 0
+    mv "$tmp/start.sh" "$watch/start.sh" && cd "$watch" || exit 1
+    ( trap '' 1; exec /bin/ksh ./start.sh ) </dev/null >/dev/null 2>&1 &
+    status "Installed BACK listener requested. Wait for Audi before holding BACK."
+    ;;
 23)
     [ "$(read_sum /lsd/lsd.jxe)" = "$menu" ] ||
         fail "unsupported menu or modified startup"

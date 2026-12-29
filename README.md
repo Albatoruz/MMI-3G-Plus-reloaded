@@ -231,9 +231,17 @@ projection. The renderer currently supports only 800×480.
   in-car verification.
 
 If BACK does nothing, insert the main SD card **before restarting again**.
-Choose **Close** and wait for Audi to return. Check `carplay-startup.txt` on
-the card for the listener, installed files and last session milestones.
-Inserting the card again replaces this report.
+Choose **Close** and wait for Audi to return. If the boot job did not create
+its working directory, the main card attempts to start the matching installed
+listener once. Remove the card, wait ten seconds and retry BACK. The report
+in `carplay-startup.txt` describes the state **before** this attempt. Inserting
+the card again replaces it.
+
+USB pairing records stay in private RAM across disconnects until reboot.
+Keep the iPhone unlocked during **Preparing pairing**. After accepting Trust,
+allow time for **Opening CarPlay service**. If the screen stalls, insert the
+card before rebooting and choose **Close**. The report contains fixed stage
+names without phone identifiers or pairing records.
 
 The installer reports its result in `status.txt` on the SD card. The running
 app keeps the session trace in `/fs/tmpfs/mmi-cp-watch/carplay.log` until

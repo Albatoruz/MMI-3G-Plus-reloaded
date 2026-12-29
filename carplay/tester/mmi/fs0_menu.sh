@@ -32,7 +32,7 @@ boot_snapshot() (
     if [ -f "$W/phase" ]; then
         phase=$(cat "$W/phase")
         case "$phase" in
-            waiting-media|media-timeout|checking-launcher|starting-launcher|checking-files|listening|input-unavailable|back-released|preparing-session)
+            waiting-media|media-timeout|checking-launcher|starting-launcher|checking-files|validation-failed|listening|input-unavailable|back-released|preparing-session)
                 echo "phase $phase" ;;
         esac
     fi
@@ -57,9 +57,17 @@ boot_snapshot() (
         echo "process check unavailable"
     fi
     if [ -f "$W/carplay.log" ]; then
-        for event in "Installed wired session" "Opening display" "Display open failed" "Waiting screen shown" "No input reader" "First frame decoded" "Session timeout" "Input or display exit"; do
-            grep "^$event$" "$W/carplay.log" >/dev/null && echo "$event"
-        done
+        # Keep event ordering and repeats. Only export exact fixed labels.
+        while IFS= read -r event; do
+            case "$event" in
+                "Installed wired session"|"Opening display"|"Display open failed"|"Waiting screen shown"|"No input reader"|"First frame decoded"|"Session timeout"|"Input or display exit"|\
+                "Waiting for USB"|"AMI USB host ready"|"iPhone attached on AMI"|"USB mux and NCM open"|"USB host identity"|"USB mux starting"|"USB lockdown connecting"|\
+                "USB device key requested"|"USB preparing new pairing"|"USB trust requested"|"USB unlock required"|"USB trust pending"|"USB trust accepted"|"USB trust declined"|\
+                "USB trust reconnect"|"USB pairing save failed"|"USB pair request failed"|"USB pairing timed out"|"USB cached pairing loaded"|"USB cached pairing rejected"|\
+                "USB session starting"|"USB session reconnect"|"USB session rejected"|"USB Carkit requested"|"Carkit service open"|"NCM network failed"|"USB session open"|\
+                "USB session failed"|"iAP2 client started"|"Wired session ended before first picture") echo "$event" ;;
+            esac
+        done < "$W/carplay.log"
     fi
 )
 if [ -f "$SD/ami-wired.tag" ] && [ ! -L "$SD/carplay-startup.txt" ]; then
@@ -148,6 +156,11 @@ if [ "$rc" = 22 ]; then
 fi
 [ -f combined.tag ] && [ -f "$SD/combined-menu.tag" ] || exit "$rc"
 case "$rc" in
+    0) if [ -f "$SD/ami-wired.tag" ] && [ -f installed.tag ] && [ -f manage.tag ] &&
+          [ ! -d "$RAM/mmi-cp-watch" ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ]; then
+            /bin/ksh ./disk.sh "$SD" listen
+        fi
+        exit 0 ;;
     23|24) [ -f manage.tag ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ] || fail "installer"
         [ "$rc" != 24 ] || [ ! -f "$SD/ami-wired.tag" ] || fail "use recovery card for removal"
         /bin/ksh ./disk.sh "$SD" "$rc"

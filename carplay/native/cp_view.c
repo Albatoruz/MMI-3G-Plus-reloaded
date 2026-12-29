@@ -151,8 +151,10 @@ static int session(struct projection *p, const char *marker, cam_t *cam)
                 if (f) {
                     int next = fgetc(f);
                     fclose(f);
-                    if (next != page && (next == 18 || (next >= 35 && next <= 39))) {
+                    if (next != page && (next == 18 || (next >= 31 && next <= 39))) {
                         if (fbs_page(next)) return 1;
+                        if (next == 33 && first_picture_limit < now-start+90000000ULL)
+                            first_picture_limit = now-start+90000000ULL;
                         page = next;
                     }
                 }

@@ -22,8 +22,8 @@ def page(n, combined=False, wired=False):
     label(44, 30, "MMI  3G PLUS     /     SD MENU" if combined else "MMI  3G PLUS     /     SD BACKUP", 19, muted)
     d.rectangle((44, 74, 755, 76), accent)
     menu = combined and n in (0, 1, 13, 14)
-    if wired and (menu or n in (25,26,31,32,33,34)):
-        selected = {0:0,1:1,13:2,25:2,26:2,14:3,31:0,32:1,33:2,34:3}[n]
+    if wired and (menu or n in (25,26)):
+        selected = {0:0,1:1,13:2,25:2,26:2,14:3}[n]
         names = ("Close","Extract FS0",
                  "Install CarPlay","Install Android Auto")
         for i,name in enumerate(names):
@@ -53,7 +53,7 @@ def page(n, combined=False, wired=False):
             y = 225 + i * 68
             d.rectangle((44, y, 755, y + 58), "#b52d29" if i + 15 == n else "#243140")
             label(68, y + 10, name, 25)
-    elif n in (25, 26, 31, 32, 33, 34):
+    elif not wired and n in (25, 26, 31, 32, 33, 34):
         installed = n in (26, 33, 34)
         selected = 2 if n < 31 else (n - 31) % 2
         label(44, 88, "CarPlay", 32)
@@ -98,10 +98,14 @@ def page(n, combined=False, wired=False):
         label(44, 112, "WLAN test passed" if n == 22 else "WLAN test incomplete", 35)
         label(44, 190, "Browser connected to the MMI." if n == 22 else "Check WLAN and wireless.log on the SD card.", 23)
         label(44, 337, "BACK returns to Audi", 22, muted)
-    elif wired and n in (35, 36, 37, 38, 39):
+    elif wired and 31 <= n <= 39:
         title, action, detail = {
+            31: ("Preparing pairing", "The MMI is preparing a new pairing record.", "Keep the phone unlocked. This may take a few minutes."),
+            32: ("Unlock your iPhone", "Unlock the phone and keep it connected.", "Watch for a Trust prompt."),
+            33: ("Waiting for Trust", "Accept Trust on the unlocked iPhone if prompted.", "Enter your passcode on the phone if asked."),
+            34: ("Opening CarPlay service", "Keep your iPhone connected and unlocked.", "Allow CarPlay on the phone if asked."),
             35: ("iPhone detected", "Switching the AMI USB connection to CarPlay.", "Leave your iPhone connected and unlocked."),
-            36: ("Pairing your iPhone", "Accept Trust on your iPhone if prompted.", "First-time pairing may take a few minutes."),
+            36: ("Connecting to iPhone", "The MMI is opening the USB connection.", "Keep the phone connected and unlocked."),
             37: ("Waiting for USB access", "Disconnect and reconnect the iPhone data cable.", "Make sure Android Auto is no longer running."),
             38: ("Starting CarPlay", "Allow CarPlay on your iPhone if prompted.", "The connection uses the USB cable."),
             39: ("CarPlay could not start", "Check the cable and the prompts on your iPhone.", "Press BACK and try connecting again.")

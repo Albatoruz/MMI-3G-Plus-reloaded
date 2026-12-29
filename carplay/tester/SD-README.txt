@@ -20,7 +20,9 @@ CarPlay. Inserting that separate card automatically attempts removal.
 Choose Install CarPlay for a new installation or to replace an older one.
 Reinstalling keeps the installed identity and applies this card's display.conf.
 If BACK fails, insert the main card before restarting, select Close and
-check carplay-startup.txt.
+check carplay-startup.txt. Close also tries to start the installed listener
+if its working directory is missing. Remove the card and retry BACK.
+USB trust is cached in private RAM until the next reboot.
 
 1. With stable power select Install CarPlay and confirm. Do not remove the
    main SD card or interrupt power. The installer refuses unknown startup
