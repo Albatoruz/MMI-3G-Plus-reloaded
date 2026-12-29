@@ -17,6 +17,11 @@ a recovery plan. Prepare another blank FAT32 card with only the CONTENTS of
 carplay-recovery/ at its root. Keep that card out of the MMI unless removing
 CarPlay. Inserting that separate card automatically attempts removal.
 
+To update the previous launcher, first remove CarPlay and confirm success.
+Restart without the card. Wait for the Audi menu, then install again.
+If BACK fails, insert the main card before restarting, select Close and
+check carplay-startup.txt.
+
 1. With stable power select Install CarPlay and confirm. Do not remove the
    main SD card or interrupt power. The installer refuses unknown startup
    and menu files. Install Android Auto is separate and cannot coexist.

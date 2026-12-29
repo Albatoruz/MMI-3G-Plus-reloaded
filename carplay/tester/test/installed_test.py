@@ -38,7 +38,7 @@ def test(root, real):
                 .replace("/fs/tmpfs",str(ram)).replace("/mnt/mediadisk",str(disk))
                 .replace("/mnt/efs-system",str(flash))
                 .replace(" /lsd/lsd."," "+str(flash)+"/lsd/lsd.")
-                .replace("sleep 45","sleep 0.1"))
+                .replace("sleep 2","sleep 0.05").replace("sleep 5","sleep 0.05"))
 
     # No test can call mount on the host.
     tools=root/"tools"
@@ -49,6 +49,7 @@ def test(root, real):
     pages=b"pages"
     viewer=b"""#!/bin/sh
 if [ "$1" = --wait-back ]; then
+    if [ ! -e tried ]; then touch tried; exit 1; fi
     [ ! -e tested ] || exit 1
     touch tested
     exit 0
@@ -68,9 +69,15 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     manager=(sd/"carplay_disk.sh").read_text()
     if not real:
         manager=manager.replace("1355093819 2841",cksum(factory)).replace("3713640781 27890368",cksum(menu.read_bytes()))
-    previous=(sd/"boot-hook.sh").read_text().replace(cksum((sd/"installed.sh").read_bytes()),"1972191080 1736")
-    assert cksum(previous.encode())=="1752243188 484"
-    manager=manager.replace("1752243188 484",cksum(mapped(previous).encode()))
+    legacy = Path(__file__).with_name("boot-v1.fixture").read_text()
+    old_starts = []
+    for pin, expected in [("1972191080 1736","518639127 3325"), ("4247998660 1675","2670102738 3325")]:
+        previous = factory + legacy.replace("@START@",pin).encode()
+        if real:
+            assert cksum(previous) == expected
+        else:
+            manager = manager.replace(expected,cksum(previous))
+        old_starts.append(previous)
     for name in ("installed.sh","boot-hook.sh"):
         f=sd/name
         before=cksum(f.read_bytes())
@@ -105,13 +112,22 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     (sd/"bin/mmi-wired").write_bytes(receiver)
     act(23)
     installed=start.read_bytes()
-    assert installed==factory+(sd/"boot-hook.sh").read_bytes()
+    assert installed==(sd/"boot-hook.sh").read_bytes()+factory
     assert backup.read_bytes()==factory==(sd/"carplay-backup/lsd.sh").read_bytes()
     assert (app/"MFI/identity.pk8").stat().st_mode & 0o077 == 0
     act(23,False)
     if not real:
         sd.rename(root/"disconnected")
-        subprocess.run(["bash",start],env=env,cwd=root,check=True)
+        app.rename(disk/"delayed")
+        subprocess.run(["bash",start],env=env,cwd=root,check=True,timeout=2)
+        watch=ram/"mmi-cp-watch"
+        for _ in range(40):
+            if (watch/"phase").exists() and (watch/"phase").read_text().strip()=="waiting-media":
+                break
+            time.sleep(.025)
+        else:
+            raise AssertionError("startup did not wait for the media disk")
+        (disk/"delayed").rename(app)
         assert (root/"original-started").exists()
         for _ in range(80):
             trace=ram/"mmi-cp-watch/carplay.log"
@@ -121,7 +137,8 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
         else:
             raise AssertionError("installed session did not start or clean up")
         (root/"disconnected").rename(sd)
-        print("PASS stock startup, SD-free launch and RAM cleanup")
+        assert (watch/"back-seen").exists() and (watch/"tried").exists()
+        print("PASS Audi startup, delayed disk, input retry, SD-free launch and cleanup")
     start.write_bytes(installed+b"other")
     act(24,False)
     assert start.read_bytes()==installed+b"other"
@@ -135,10 +152,11 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && echo projected >> "$MMI_CP_TRAC
     act(23)
     act("rescue")
     assert start.read_bytes()==factory and not app.exists() and not backup.exists()
-    act(23)
-    start.write_bytes(factory+mapped(previous).encode())
-    act(24)
-    assert start.read_bytes()==factory and not app.exists()
+    for previous in old_starts:
+        act(23)
+        start.write_bytes(previous)
+        act(24)
+        assert start.read_bytes()==factory and not app.exists()
     print("PASS exact previous wired hook removal")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 

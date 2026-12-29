@@ -20,10 +20,13 @@ pidin() { echo private-process-name; [ ! -f waiter-running ] || echo ./waiter; }
         return (root/"carplay-startup.txt").read_text()
     report = run()
     assert "copied-listener no" in report and "waiter absent" in report
+    (watch/"phase").write_text("listening")
+    (watch/"back-seen").touch()
     (watch/"waiter").touch()
     (root/"waiter-running").touch()
     (watch/"carplay.log").write_text("Opening display\nprivate-message\nDisplay open failed\n")
     report = run()
     assert "copied-listener yes" in report and "waiter running" in report
+    assert "phase listening" in report and "back-seen yes" in report
     assert "Display open failed" in report and "private" not in report
     print("PASS startup snapshot, listener detection and log filtering")

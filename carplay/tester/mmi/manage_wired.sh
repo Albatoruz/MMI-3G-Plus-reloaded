@@ -103,7 +103,7 @@ case "$action" in
     for f in certificate.p7b identity.pk8; do
         [ -s "$SD/MFI/$f" ] && [ ! -L "$SD/MFI/$f" ] || fail "missing identity"
     done
-    cat "$start" "$SD/boot-hook.sh" > "$tmp/start" || fail "prepare startup"
+    cat "$SD/boot-hook.sh" "$start" > "$tmp/start" || fail "prepare startup"
     combined=$(sum "$tmp/start") || fail "cannot read staged startup"
     [ "$combined" != "$stock" ] || fail "missing startup hook"
     # Preserve the unit's own startup privately on this card.
@@ -144,14 +144,14 @@ case "$action" in
         source=$factory
         [ "$(sum "$source")" = "$stock" ] || source=$SD/carplay-backup/lsd.sh
         [ "$(sum "$source")" = "$stock" ] || fail "no verified factory startup"
-        cat "$source" "$SD/boot-hook.sh" > "$tmp/expected" || fail "cannot verify installed startup"
+        cat "$SD/boot-hook.sh" "$source" > "$tmp/expected" || fail "cannot verify installed startup"
         if [ "$(sum "$tmp/expected")" != "$current" ]; then
-            # The first wired installer pinned a different installed.sh.
-            # Only accept its exact hook, appended to verified factory startup.
-            sed 's/@START@/1972191080 1736/' "$SD/boot-hook.sh" > "$tmp/previous" || fail "previous hook"
-            [ "$(sum "$tmp/previous")" = "1752243188 484" ] || fail "unknown startup, use original install card"
-            cat "$source" "$tmp/previous" > "$tmp/expected" || fail "previous startup"
-            [ "$(sum "$tmp/expected")" = "$current" ] || fail "unknown startup, use original install card"
+            # Complete stock + v1 startup checksums, including both shipped
+            # launcher revisions. Never accept a marker or prefix alone.
+            case "$current" in
+                "518639127 3325"|"2670102738 3325") ;;
+                *) fail "unknown startup, use original install card" ;;
+            esac
         fi
         write_flash
         copy "$source" "$next" "$stock" 755 || fail "stage original"

@@ -152,11 +152,18 @@ full backup and a separate recovery plan. Do not interrupt power during writes.
 
 The installer verifies copies in a staging directory and backs up the stock
 startup file on the card and beside the original. It publishes the app under
-`/mnt/mediadisk/mmi-carplay-wired` before replacing `lsd.sh` with the original
-contents plus a background job. Audi starts first. The job waits 45 seconds,
-checks the launcher and listens for BACK. Session state and diagnostics remain
-in RAM. Reinstall to change the installed display setting. Removal restores
-Audi startup first and preserves unrecognized disk files.
+`/mnt/mediadisk/mmi-carplay-wired`. The updated `lsd.sh` starts a background
+shell and immediately continues with the original Audi script. The background
+shell waits up to five minutes each for RAM and the media disk, checks the
+launcher and retries the BACK listener if the input channel is unavailable.
+Session state and diagnostics stay in RAM. Removal restores Audi startup
+first and preserves unrecognized disk files.
+
+**Upgrading from the first installer** requires removal and reinstallation.
+Use the updated card to remove CarPlay, check for successful removal and
+restart the MMI without the card. Once the Audi menu works normally, insert
+the card again and install CarPlay. Keep the matching recovery card for
+each version until the transition is complete.
 
 ### Run a session
 

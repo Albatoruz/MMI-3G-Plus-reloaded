@@ -25,6 +25,17 @@ boot_snapshot() (
         [ -f "$1" ] && [ -f "$2" ] &&
         a=$(cksum < "$1") && b=$(cksum < "$2") && [ "$a" = "$b" ]
     }
+    check active-startup matches /lsd/lsd.sh /mnt/efs-system/lsd/lsd.sh
+    check current-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
+    check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
+    check back-seen test -f "$W/back-seen"
+    if [ -f "$W/phase" ]; then
+        phase=$(cat "$W/phase")
+        case "$phase" in
+            waiting-media|media-timeout|checking-launcher|starting-launcher|checking-files|listening|input-unavailable|back-released|preparing-session)
+                echo "phase $phase" ;;
+        esac
+    fi
     check media-owner test -f "$D/owner"
     check installed-launcher matches "$D/installed.sh" "$SD/installed.sh"
     check installed-viewer matches "$D/cp-view" "$SD/bin/cp-view"

@@ -20,15 +20,29 @@ valid() {
     [ "$(sum "$D/wait.bin")" = "@PAGES@" ] &&
     [ -s "$D/MFI/certificate.p7b" ] && [ -s "$D/MFI/identity.pk8" ]
 }
+echo checking-files > phase
 valid || exit 1
 # Run only the input listener from RAM, so it never pins the disk during removal.
 cp "$D/cp-view" waiter && chmod 700 waiter && [ "$(sum waiter)" = "@VIEW@" ] || exit 1
 unset MMI_DISK_RECEIVER MMI_CP_MIC MMI_BACKUP_SD
 export MMI_AMI_VIEW=1 MMI_CP_DISPLAY="$D/display.conf" MMI_CP_TRACE="$R/carplay.log"
-while [ -f "$D/owner" ] && ./waiter --wait-back; do
+failures=0
+while [ -f "$D/owner" ]; do
+    echo listening > phase
+    if ! ./waiter --wait-back; then
+        echo input-unavailable > phase
+        failures=$((failures+1))
+        [ "$failures" -lt 60 ] || exit 1
+        sleep 5
+        continue
+    fi
+    failures=0
+    echo back-released > phase
+    echo triggered > back-seen
     [ ! -d /fs/tmpfs/mmi-cp-install ] && [ ! -d /fs/tmpfs/mmi-fs0 ] && [ ! -f /mnt/efs-system/mmi3gplus/enabled ] || continue
     valid || exit 1
     mkdir "$session" || continue
+    echo preparing-session > phase
     (
         cd "$session" || exit 1
         trap 'cd /; rm -rf "$session"' 0
