@@ -139,7 +139,7 @@ index 0000000..a3b9ea5
 +}
 diff --git a/cpl/mmi/receiver.c b/cpl/mmi/receiver.c
 new file mode 100644
-index 0000000..4679e85
+index 0000000..ca57e16
 --- /dev/null
 +++ b/cpl/mmi/receiver.c
 @@ -0,0 +1,417 @@
@@ -513,7 +513,7 @@ index 0000000..4679e85
 +#endif
 +    ac.name = "MMI"; ac.model = "MMI 3G Plus"; ac.manufacturer = "Audi";
 +    ac.storage_dir = argv[2]; ac.knob_primary = true;
-+    ac.max_fps = 15;
++    ac.max_fps = 5;
 +    ac.microphone = !strcmp(argv[3], "mic");
 +    ac.entertainment_sample_rate = 48000;
 +#ifdef __QNX__
@@ -605,10 +605,10 @@ index 0000000..77cbb13
 +}
 diff --git a/cpl/mmi/tests/airplay_fixture.py b/cpl/mmi/tests/airplay_fixture.py
 new file mode 100644
-index 0000000..b605618
+index 0000000..6c01a79
 --- /dev/null
 +++ b/cpl/mmi/tests/airplay_fixture.py
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,84 @@
 +"""Interoperability checks for a returning test controller, using temporary keys."""
 +
 +import struct
@@ -640,7 +640,7 @@ index 0000000..b605618
 +    return result
 +
 +
-+def verify(exchange, identity, receiver_public):
++def verify(exchange, identity, receiver_public, name=b"simulator"):
 +    ephemeral = x25519.X25519PrivateKey.generate()
 +    pub = ephemeral.public_key().public_bytes_raw()
 +    reply = fields(exchange("POST", "/pair-verify", tlv(6, b"\x01") + tlv(3, pub)))
@@ -651,7 +651,6 @@ index 0000000..b605618
 +    signed = fields(session.decrypt(bytes(4) + b"PV-Msg02", reply[5], None))
 +    receiver = ed25519.Ed25519PublicKey.from_public_bytes(receiver_public)
 +    receiver.verify(signed[10], peer + signed[1] + pub)
-+    name = b"simulator"
 +    sub = tlv(1, name) + tlv(10, identity.sign(pub + name + peer))
 +    data = session.encrypt(bytes(4) + b"PV-Msg03", sub, None)
 +    result = fields(exchange("POST", "/pair-verify", tlv(6, b"\x03") + tlv(5, data)))
@@ -967,10 +966,10 @@ index 0000000..4f99da6
 +#endif
 diff --git a/cpl/mmi/tests/phone.py b/cpl/mmi/tests/phone.py
 new file mode 100644
-index 0000000..c245957
+index 0000000..a147703
 --- /dev/null
 +++ b/cpl/mmi/tests/phone.py
-@@ -0,0 +1,404 @@
+@@ -0,0 +1,424 @@
 +"""Simulated wired phone. All state is temporary, all sockets local."""
 +
 +import contextlib
@@ -1029,7 +1028,7 @@ index 0000000..c245957
 +    return obj
 +
 +
-+def lockdown(stack, listener, mode, public, tls, state=pathlib.Path(".")):
++def lockdown(stack, listener, mode, public, tls, state=pathlib.Path("."), phone="sim"):
 +    def connect():
 +        s = stack.enter_context(accept(listener))
 +        request(s, "QueryType", Type="com.apple.mobile.lockdown")
@@ -1037,7 +1036,7 @@ index 0000000..c245957
 +
 +    s = connect()
 +    for key, value in [
-+        ("UniqueDeviceID", "sim"),
++        ("UniqueDeviceID", phone),
 +        ("DeviceName", "Test"),
 +        ("ProductVersion", "1"),
 +    ]:
@@ -1066,7 +1065,7 @@ index 0000000..c245957
 +        request(s, "StartSession", Error="ConnectionFailed")
 +        s = connect()
 +    session = request(s, "StartSession", SessionID="unit", EnableSessionSSL=True)
-+    saved = plistlib.loads((state / "lockdown/sim.plist").read_bytes())
++    saved = plistlib.loads((state / "lockdown" / (phone + ".plist")).read_bytes())
 +    for key in ("HostID", "SystemBUID"):
 +        assert session[key] == saved[key]
 +    assert saved["EscrowBag"] == b"test"
@@ -1162,7 +1161,7 @@ index 0000000..c245957
 +        )
 +
 +
-+def airplay(stack, p, identity, mode, port, device, public, host="::1", render=None, expected_mm=(152, 91)):
++def airplay(stack, p, identity, mode, port, device, public, host="::1", render=None, expected_mm=(152, 91), peer=b"simulator"):
 +    s = stack.enter_context(socket.create_connection((host, port), TIMEOUT))
 +    reader = stack.enter_context(s.makefile("rb"))
 +    seq = 0
@@ -1199,11 +1198,12 @@ index 0000000..c245957
 +        assert len(data) == size
 +        return data
 +
-+    shared = verify(exchange, identity, public)
++    shared = verify(exchange, identity, public, peer)
 +    control = Control(shared)
 +    info = plistlib.loads(exchange("GET", "/info"))
 +    assert info["deviceID"] == device and info["model"] == "MMI 3G Plus"
 +    (display,) = info["displays"]
++    assert display["maxFPS"] == 5
 +    assert (display["widthPixels"], display["heightPixels"]) == (800, 480)
 +    assert (display["widthPhysical"], display["heightPhysical"]) == expected_mm
 +    (view,) = display["viewAreas"]
@@ -1236,7 +1236,8 @@ index 0000000..c245957
 +        exchange("TEARDOWN")
 +
 +
-+def run(exe, mode, public, tls, identity):
++def run(exe, mode, public, tls, identity, phone="sim"):
++    peer = b"simulator" if phone == "sim" else phone.encode()
 +    with contextlib.ExitStack() as stack:
 +        ld = stack.enter_context(listen(62078))
 +        kit = stack.enter_context(listen(12345))
@@ -1265,7 +1266,7 @@ index 0000000..c245957
 +        )
 +        try:
 +            if mode != "mux-only":
-+                lockdown(stack, ld, mode, public, tls)
++                lockdown(stack, ld, mode, public, tls, phone=phone)
 +            if mode not in ("mux-only", "denied"):
 +                s = stack.enter_context(tls.wrap_socket(accept(kit), server_side=True))
 +            if mode in ("denied", "mux-only", "network-down"):
@@ -1279,7 +1280,7 @@ index 0000000..c245957
 +                    endpoint = IAP(s).negotiate(mode)
 +                    if endpoint:
 +                        expected = {"repair": (174, 105), "first": (162, 95)}.get(mode, (152, 91))
-+                        airplay(stack, p, identity, mode, *endpoint, expected_mm=expected)
++                        airplay(stack, p, identity, mode, *endpoint, expected_mm=expected, peer=peer)
 +                if mode not in ("reject", "sign-failure"):
 +                    s.close()
 +                assert select.select([p.stdout], [], [], TIMEOUT)[0], (
@@ -1362,6 +1363,24 @@ index 0000000..c245957
 +            "sign-failure",
 +        ]:
 +            run(exe, mode, public, tls, identity)
++        # A fresh receiver process for each switch, sharing only saved files.
++        first = pathlib.Path("lockdown/sim.plist")
++        second = pathlib.Path("lockdown/other.plist")
++        prior = first.read_bytes()
++        accessory = pathlib.Path("airplay-identity").read_bytes()
++        other = Ed25519PrivateKey.generate()
++        with pathlib.Path("airplay-pairings").open("a") as f:
++            f.write(other.public_key().public_bytes_raw().hex() + " other\n")
++        run(exe, "first", public, tls, other, "other")
++        assert first.read_bytes() == prior and second.read_bytes() != prior
++        other_saved = second.read_bytes()
++        run(exe, "reconnect", public, tls, identity)
++        run(exe, "reconnect", public, tls, other, "other")
++        run(exe, "repair", public, tls, identity)
++        assert second.read_bytes() == other_saved and first.read_bytes() != prior
++        run(exe, "reconnect", public, tls, other, "other")
++        assert pathlib.Path("airplay-identity").read_bytes() == accessory
++        print("PASS independent phone profiles, process restarts and single-phone repair")
 +        for cycle in range(10):
 +            run(
 +                exe,
@@ -1863,7 +1882,7 @@ index 0000000..7c82999
 +#endif
 +#endif
 diff --git a/cpl/src/wired/iphone_wired.c b/cpl/src/wired/iphone_wired.c
-index 4dc5a3e..12b9141 100644
+index 4dc5a3e..969c674 100644
 --- a/cpl/src/wired/iphone_wired.c
 +++ b/cpl/src/wired/iphone_wired.c
 @@ -1,4 +1,5 @@
@@ -1872,7 +1891,33 @@ index 4dc5a3e..12b9141 100644
 
  #include <stddef.h>
  #include <stdio.h>
-@@ -175,27 +176,37 @@ static int open_lockdown(struct wired *w, const struct iphone_wired_config *cfg,
+@@ -118,8 +119,13 @@ static int system_buid(const char *dir, char out[37])
+     snprintf(out, 37, "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+              r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13],
+              r[14], r[15]);
+-    FILE *f = fopen(path, "w");
+-    if (!f || fprintf(f, "%s\n", out) < 0 || fclose(f) != 0) {
++    char tmp[608];
++    snprintf(tmp, sizeof tmp, "%s.new", path);
++    FILE *f = fopen(tmp, "w");
++    int ok = f && fprintf(f, "%s\n", out) > 0;
++    if (f && fclose(f) != 0) ok = 0;
++    if (!ok || rename(tmp, path) != 0) {
++        remove(tmp);
+         LOGE(TAG, "cannot write %s", path);
+         return -1;
+     }
+@@ -129,7 +135,8 @@ static int system_buid(const char *dir, char out[37])
+ static void copy_value(struct lockdown *ld, const char *key, char *out, size_t size)
+ {
+     struct pl *v = lockdown_get_value(ld, NULL, key);
+-    snprintf(out, size, "%s", v && v->type == PL_STRING ? v->str : "");
++    int written = snprintf(out, size, "%s", v && v->type == PL_STRING ? v->str : "");
++    if (written < 0 || (size_t)written >= size) out[0] = 0;
+     pl_free(v);
+ }
+
+@@ -175,27 +182,38 @@ static int open_lockdown(struct wired *w, const struct iphone_wired_config *cfg,
  static int pair(struct wired *w, const struct iphone_wired_config *cfg, struct pair_record *pr,
                  const char *path, int64_t deadline)
  {
@@ -1886,6 +1931,7 @@ index 4dc5a3e..12b9141 100644
 -            return pair_record_save(pr, path);
 +            int saved = pair_record_save(pr, path);
 +            if (saved != 0) ami_progress(39, "USB pairing save failed");
++            else ami_progress(34, "USB phone profile saved");
 +            return saved;
          }
          if (strcmp(err, "PairingDialogResponsePending") == 0) {
@@ -1912,7 +1958,7 @@ index 4dc5a3e..12b9141 100644
              LOGE(TAG, "gave up waiting for the iPhone to pair");
              return -1;
          }
-@@ -235,9 +246,14 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+@@ -235,19 +253,30 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
 
      snprintf(dir, sizeof(dir), "%s/lockdown", cfg->state_dir);
      mkdir(dir, 0700);
@@ -1928,7 +1974,13 @@ index 4dc5a3e..12b9141 100644
          goto fail;
      copy_value(w->ld, "DeviceName", out->name, sizeof(out->name));
      copy_value(w->ld, "ProductVersion", out->ios, sizeof(out->ios));
-@@ -247,7 +263,9 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+     LOGI(TAG, "iPhone with iOS %s", out->ios);
++    /* Never use a path component or truncated ID supplied by the device. */
++    if (!out->udid[0] || strspn(out->udid,
++        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-") != strlen(out->udid))
++        goto fail;
+     snprintf(path, sizeof(path), "%s/%s.plist", dir, out->udid);
+
      int repaired = 0;
      for (;;) {
          if (pair_record_load(&pr, path) != 0) {
@@ -1938,7 +1990,7 @@ index 4dc5a3e..12b9141 100644
              int ok = key && key->type == PL_DATA &&
                       pair_record_generate(&pr, key->data, key->len, buid) == 0;
              pl_free(key);
-@@ -255,10 +273,26 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+@@ -255,10 +284,26 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
                  LOGE(TAG, "could not make a pair record for the phone");
                  goto fail;
              }
@@ -1965,7 +2017,7 @@ index 4dc5a3e..12b9141 100644
          if (!err)
              break;
          /* CarPlayController: a record the phone rejects is cleared and
-@@ -266,6 +300,7 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+@@ -266,6 +311,7 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
          if ((strcmp(err, "InvalidHostID") == 0 || strcmp(err, "InvalidPairRecord") == 0) &&
              !repaired++) {
              LOGW(TAG, "the phone rejected the saved pair record (%s): pairing again", err);
@@ -1973,7 +2025,7 @@ index 4dc5a3e..12b9141 100644
              pair_record_free(&pr);
              remove(path);
              lockdown_close(w->ld);
-@@ -273,12 +308,14 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+@@ -273,12 +319,14 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
                  goto fail;
              continue;
          }
@@ -2279,3 +2331,65 @@ index c317e32..278a803 100644
 -        ((struct sockaddr_in6 *)ss)->sin6_port = lwip_htons((u16_t)port);
 +        ((struct sockaddr_in6 *)ss)->sin6_port = NET_CALL(htons)((uint16_t)port);
  }
+diff --git a/cpl/src/airplay/ap_identity.c b/cpl/src/airplay/ap_identity.c
+index 5491d68..4c21071 100644
+--- a/cpl/src/airplay/ap_identity.c
++++ b/cpl/src/airplay/ap_identity.c
+@@ -23,6 +23,21 @@ static FILE *open_in_dir(const struct airplay_server *server, const char *name,
+     return fopen(path, mode);
+ }
+
++/* Publish only complete records. An interrupted update leaves the last
++ * working identity and all previously paired phones intact. */
++static void publish(const struct airplay_server *server, FILE *f, const char *name)
++{
++    char path[PATH_MAX], tmp[PATH_MAX];
++    int ok = !ferror(f);
++    if (fclose(f) != 0) ok = 0;
++    snprintf(path, sizeof path, "%s/%s", server->cfg.storage_dir, name);
++    snprintf(tmp, sizeof tmp, "%s/%s.new", server->cfg.storage_dir, name);
++    if (!ok || rename(tmp, path) != 0) {
++        remove(tmp);
++        LOGW(TAG, "could not save AirPlay state");
++    }
++}
++
+ static bool unhex(const char *text, uint8_t *out, size_t len)
+ {
+     for (size_t i = 0; i < len; i++) {
+@@ -68,7 +83,7 @@ static bool read_identity(struct airplay_server *server)
+
+ static void write_identity(const struct airplay_server *server)
+ {
+-    FILE *f = open_in_dir(server, IDENTITY_FILE, "w");
++    FILE *f = open_in_dir(server, IDENTITY_FILE ".new", "w");
+     if (!f) {
+         if (server->cfg.storage_dir)
+             LOGW(TAG, "cannot write %s/%s; the phone will have to pair again next start",
+@@ -79,7 +94,7 @@ static void write_identity(const struct airplay_server *server)
+     ap_hex(seed_hex, server->seed, 32);
+     fprintf(f, "private=%s\npublic=%s\npairing_id=%s\n", seed_hex, server->public_key_hex,
+             server->pairing_id);
+-    fclose(f);
++    publish(server, f, IDENTITY_FILE);
+ }
+
+ static void read_pairings(struct airplay_server *server)
+@@ -100,7 +115,7 @@ static void read_pairings(struct airplay_server *server)
+
+ static void write_pairings(const struct airplay_server *server)
+ {
+-    FILE *f = open_in_dir(server, PAIRINGS_FILE, "w");
++    FILE *f = open_in_dir(server, PAIRINGS_FILE ".new", "w");
+     if (!f)
+         return;
+     for (int i = 0; i < server->npairings; i++) {
+@@ -108,7 +123,7 @@ static void write_pairings(const struct airplay_server *server)
+         ap_hex(key_hex, server->pairings[i].public_key, 32);
+         fprintf(f, "%s %s\n", key_hex, server->pairings[i].id);
+     }
+-    fclose(f);
++    publish(server, f, PAIRINGS_FILE);
+ }
+
+ int ap_identity_load(struct airplay_server *server)

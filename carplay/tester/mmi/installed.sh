@@ -3,7 +3,7 @@
 umask 077
 ulimit -c 0 2>/dev/null
 D=/mnt/mediadisk/mmi-carplay-wired
-R=/fs/tmpfs/mmi-cp-watch-v6
+R=/fs/tmpfs/mmi-cp-watch-v7
 session=/fs/tmpfs/mmi-cp-test
 [ "$PWD" = "$R" ] || exit 1
 sum() {
@@ -28,7 +28,7 @@ until valid; do
     [ "$tries" -lt 12 ] || { echo validation-failed > phase; exit 1; }
     sleep 5
 done
-mkdir "$R/lockdown" || exit 1
+@PROFILES@
 # Run the input listener from RAM, so it never pins the disk during removal.
 cp "$D/cp-view" waiter && chmod 700 waiter && [ "$(sum waiter)" = "@VIEW@" ] || exit 1
 unset MMI_DISK_RECEIVER MMI_CP_MIC MMI_BACKUP_SD
@@ -52,10 +52,9 @@ while [ -f "$D/owner" ]; do
     echo preparing-session > phase
     (
         cd "$session" || exit 1
-        trap 'cd /; rm -rf "$session"' 0
-        # Keep USB trust for retries during this boot only. Never copy it
-        # to the SD card, media disk or diagnostics.
-        mkdir state && ln -s "$R/lockdown" state/lockdown || exit 1
+        trap 'profile_finish; cd /; rm -rf "$session"' 0
+        echo "Installed wired session" > "$MMI_CP_TRACE"
+        profile_session || exit 1
         cp "$D/cp-view" cp-view && cp "$D/mmi-wired" mmi-wired &&
             chmod 700 cp-view mmi-wired &&
             [ "$(sum cp-view)" = "@VIEW@" ] &&
@@ -63,7 +62,6 @@ while [ -f "$D/owner" ]; do
         for f in MFI aa-mic wait.bin; do
             ln -s "$D/$f" "$f" || exit 1
         done
-        echo "Installed wired session" > "$MMI_CP_TRACE"
         ./cp-view "$D/owner" </dev/null >/dev/null 2>&1
     )
     result=$?

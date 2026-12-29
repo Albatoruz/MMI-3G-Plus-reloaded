@@ -16,6 +16,9 @@ from card_common import cksum
 
 def test(root, real):
     sd, flash, disk, ram = [root/n for n in ("sd","system","disk","ram")]
+    persist = root/"persist"
+    persist.mkdir()
+    profiles = persist/"mmi-carplay-wired"
     app = disk/"mmi-carplay-wired"
     start = flash/"lsd/lsd.sh"
     menu = flash/"lsd/lsd.jxe"
@@ -36,14 +39,14 @@ def test(root, real):
         return (body.replace("/bin/ksh","/bin/bash")
                 .replace("/etc/pci-3g_9411.cfg",str(root/"marker"))
                 .replace("/fs/tmpfs",str(ram)).replace("/mnt/mediadisk",str(disk))
-                .replace("/mnt/efs-system",str(flash))
+                .replace("/mnt/efs-system",str(flash)).replace("/mnt/efs-persist",str(persist))
                 .replace(" /lsd/lsd."," "+str(flash)+"/lsd/lsd.")
                 .replace("sleep 2","sleep 0.05").replace("sleep 5","sleep 0.05"))
 
     # No test can call mount on the host.
     tools=root/"tools"
     tools.mkdir()
-    (tools/"mount").write_text(f'#!/bin/sh\n[ "$#" = 0 ] || exit 77\necho "dev {flash} rw"\necho "dev {disk} rw"\necho "tmp {ram} rw"\n')
+    (tools/"mount").write_text(f'#!/bin/sh\n[ "$#" = 0 ] || exit 77\necho "dev {flash} rw"\necho "dev {disk} rw"\necho "tmp {ram} rw"\necho "dev {persist} rw"\n')
     (tools/"mount").chmod(0o700)
     (tools/"mv").write_text("""#!/bin/sh
 case "$1" in
@@ -77,7 +80,17 @@ if [ "$1" = --wait-back ]; then
 fi
 test "$0" = ./cp-view && test ! -L ./cp-view && test ! -L ./mmi-wired &&
 test -x ./mmi-wired && test -d state/lockdown && test -f MFI/identity.pk8 &&
-test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && echo projected >> "$MMI_CP_TRACE"
+test -f wait.bin && test -s "$MMI_CP_DISPLAY" && {
+    if [ -f state/lockdown/phone-A.plist ]; then
+        echo reloaded >> "$MMI_CP_TRACE"
+    else
+        echo dummy-A > state/lockdown/phone-A.plist
+        echo dummy-host > state/lockdown/SystemBUID
+        echo dummy-identity > state/airplay-identity
+        echo dummy-pairing > state/airplay-pairings
+    fi
+    echo projected >> "$MMI_CP_TRACE"
+}
 """
     receiver=b"receiver"
     for name,value in {"bin/cp-view":viewer, "bin/mmi-wired":receiver,
@@ -125,6 +138,12 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     else:
         manager=manager.replace("2834318687 3794",cksum(v5))
     old_starts.append(v5)
+    v6=Path(__file__).with_name("boot-v6.fixture").read_text().replace("@START@","1290737458 2852").encode()+factory
+    if real:
+        assert cksum(v6)=="3939019706 3794"
+    else:
+        manager=manager.replace("3939019706 3794",cksum(v6))
+    old_starts.append(v6)
     for name in ("installed.sh","boot-hook.sh"):
         f=sd/name
         before=cksum(f.read_bytes())
@@ -167,7 +186,30 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     # Manual launch uses disk executables, even with no SD executables.
     (sd/"bin").rename(sd/"offline")
     act(25)
-    assert (ram/"mmi-cp-manual.log").read_text().strip()=="projected"
+    report=ram/"mmi-cp-manual.log"
+    assert report.read_text().splitlines()==["Persistent phone profiles","projected"]
+    assert (profiles/"lockdown/phone-A.plist").read_text()=="dummy-A\n"
+    assert all(not f.stat().st_mode & 0o077 for f in [profiles,*profiles.rglob("*")])
+    (profiles/"lockdown/phone-B.plist").write_text("dummy-B")
+    saved={f:f.read_bytes() for f in profiles.rglob("*") if f.is_file()}
+    # Clear all volatile state and verify a second launch finds both phones.
+    report.unlink()
+    assert not list(ram.iterdir())
+    act(25)
+    assert "reloaded" in report.read_text()
+    assert all(f.read_bytes()==contents for f,contents in saved.items())
+    assert not any("plist" in f.name or "airplay-" in f.name for f in sd.rglob("*"))
+    unsafe=profiles/"lockdown/foreign.plist"
+    unsafe.symlink_to(root/"marker")
+    act(25)
+    assert "Temporary phone profiles" in report.read_text()
+    assert not (root/"marker").read_bytes()
+    unsafe.unlink()
+    persist.rename(root/"offline-persist")
+    act(25)
+    assert "Temporary phone profiles" in report.read_text()
+    (root/"offline-persist").rename(persist)
+    print("PASS multiple private profiles, RAM cleared, unavailable settings and symlink guard")
     assert start.read_bytes()==installed and not (ram/"mmi-cp-install").exists()
     (sd/"offline").rename(sd/"bin")
     (app/"cp-view").write_bytes(b"broken")
@@ -183,14 +225,15 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     assert (app/"MFI/identity.pk8").read_bytes()==b"dummy"
     (sd/"MFI/identity.pk8").write_bytes(b"dummy")
     del env["FAIL_MV"]
+    assert all(f.read_bytes()==contents for f,contents in saved.items())
     if not real:
-        stale=ram/"mmi-cp-watch-v5"
+        stale=ram/"mmi-cp-watch-v6"
         stale.mkdir()
         (stale/"phase").write_text("listening")
         sd.rename(root/"disconnected")
         app.rename(disk/"delayed")
         subprocess.run(["bash",start],env=env,cwd=root,check=True,timeout=2)
-        watch=ram/"mmi-cp-watch-v6"
+        watch=ram/"mmi-cp-watch-v7"
         for _ in range(40):
             if (watch/"phase").exists() and (watch/"phase").read_text().strip()=="waiting-media":
                 break
@@ -201,15 +244,17 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         assert (root/"original-started").exists()
         assert (stale/"phase").read_text()=="listening"
         for _ in range(80):
-            trace=ram/"mmi-cp-watch-v6/carplay.log"
+            trace=ram/"mmi-cp-watch-v7/carplay.log"
             if trace.exists() and "projected\nSession completed" in trace.read_text() and not (ram/"mmi-cp-test").exists():
                 break
             time.sleep(.05)
         else:
             raise AssertionError("installed session did not start or clean up")
+        assert "reloaded" in trace.read_text()
+        assert all(f.read_bytes()==contents for f,contents in saved.items())
         (root/"disconnected").rename(sd)
         assert (watch/"back-seen").exists() and (watch/"tried").exists()
-        assert (watch/"lockdown/paired").exists()
+        assert (profiles/"lockdown/phone-A.plist").exists()
         trace.write_text("")  # require completion of the second session
         (watch/"reopen").touch()
         for _ in range(80):
@@ -219,8 +264,8 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         else:
             raise AssertionError("listener failed to reopen after viewer exit")
         act("listen")
-        assert (watch/"lockdown/paired").exists()
-        print("PASS private RAM pairing retained after disconnect, no duplicate listener")
+        assert (profiles/"lockdown/phone-A.plist").exists()
+        print("PASS persistent phone profile reused across manual launch, boot and BACK")
         print("PASS Audi startup, delayed disk, input retry, SD-free launch and cleanup")
     start.write_bytes(installed+b"other")
     act(23,False)
@@ -233,8 +278,12 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     act(24,False)
     assert (app/"foreign").exists() and start.read_bytes()==factory
     (app/"foreign").unlink()
+    (profiles/"foreign").touch()
+    act(24,False)
+    assert (profiles/"foreign").exists()
+    (profiles/"foreign").unlink()
     act(24)
-    assert not app.exists()
+    assert not app.exists() and not profiles.exists()
     act(23)
     act("rescue")
     assert start.read_bytes()==factory and not app.exists() and not backup.exists()
@@ -269,7 +318,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         act("listen",resume=True)
         assert marker.read_bytes()==status and (sd/"carplay-listener.txt").exists()
         for _ in range(80):
-            if (watch/"back-seen").exists() and (watch/"lockdown/paired").exists() and not (ram/"mmi-cp-test").exists():
+            if (watch/"back-seen").exists() and (profiles/"lockdown/phone-A.plist").exists() and not (ram/"mmi-cp-test").exists():
                 break
             time.sleep(.05)
         else:
@@ -292,9 +341,9 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         assert "listener running" in marker.read_text()
         assert (watch/"waiter").read_bytes()==viewer
         assert (watch/"start.sh").read_bytes()==(app/"installed.sh").read_bytes()
-        assert (ram/"mmi-cp-watch-v6.previous/waiter").read_bytes()==b"old viewer"
+        assert (ram/"mmi-cp-watch-v7.previous/waiter").read_bytes()==b"old viewer"
         for _ in range(80):
-            if (watch/"lockdown/paired").exists() and not (ram/"mmi-cp-test").exists():
+            if (profiles/"lockdown/phone-A.plist").exists() and not (ram/"mmi-cp-test").exists():
                 break
             time.sleep(.05)
         else:
@@ -310,7 +359,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     act("rescue")
     assert start.read_bytes()==factory and not list(disk.iterdir())
     print("PASS recovery from an interrupted directory swap")
-    print("PASS nine previous releases, same-version reinstall, rollback, identity and recovery")
+    print("PASS ten previous releases, same-version reinstall, rollback, identity and recovery")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 

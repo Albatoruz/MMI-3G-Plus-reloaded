@@ -26,7 +26,9 @@ For listener recovery, insert the main card before restarting, select Close and
 check carplay-startup.txt. Close also tries to start the installed listener
 if missing or stopped after an upgrade. Check status.txt for the result.
 Remove the card, wait ten seconds and retry BACK.
-USB trust is cached in private RAM until the next reboot.
+Approve Trust once for each iPhone. Profiles stay in the MMI settings
+partition across restarts and reinstalls. Use this build's removal card
+to erase them before transferring the vehicle. Keep flash backups private.
 
 1. With stable power select Install CarPlay and confirm. Do not remove the
    main SD card or interrupt power. The installer refuses unknown startup

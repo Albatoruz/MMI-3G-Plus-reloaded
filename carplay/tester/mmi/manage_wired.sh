@@ -16,6 +16,7 @@ stage=$disk/.mmi-carplay-wired-new
 tmp=/fs/tmpfs/mmi-cp-install
 stock="1355093819 2841"
 menu="3713640781 27890368"
+@PROFILES@
 flash_rw=no
 disk_rw=no
 created=no
@@ -58,7 +59,7 @@ known() {
 recognized() {
     [ "$current" = "$combined" ] && return 0
     case "$current" in
-        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791"|"1556987330 3790"|"2002019715 3790"|"796767622 3794"|"1472876344 3794"|"2834318687 3794") return 0 ;;
+        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791"|"1556987330 3790"|"2002019715 3790"|"796767622 3794"|"1472876344 3794"|"2834318687 3794"|"3939019706 3794") return 0 ;;
     esac
     return 1
 }
@@ -89,6 +90,7 @@ finish() {
     if [ "$disk_rw" = yes ]; then
         mount -u -r "$disk" || { status "Check media mount, could not restore read-only mode"; rc=1; }
     fi
+    profile_finish || { status "Could not restore settings mount"; rc=1; }
     exit "$rc"
 }
 write_flash() {
@@ -132,7 +134,14 @@ verify_app() {
     receiver="@WIRED@"
     mic="@MIC@"
     watch=/fs/tmpfs/mmi-cp-watch
-    if [ "$current" = "2834318687 3794" ]; then
+    if [ "$current" = "3939019706 3794" ]; then
+        watch=/fs/tmpfs/mmi-cp-watch-v6
+        launcher="1290737458 2852"
+        viewer="3300767304 235796"
+        pages="4093153836 1411546"
+        receiver="975855086 1117836"
+        mic="2286901504 10248"
+    elif [ "$current" = "2834318687 3794" ]; then
         watch=/fs/tmpfs/mmi-cp-watch-v5
         launcher="4205686341 2849"
         viewer="965265631 220500"
@@ -166,7 +175,7 @@ verify_app() {
         receiver="507272290 1117660"
         mic="2286901504 10248"
     else
-        watch=/fs/tmpfs/mmi-cp-watch-v6
+        watch=/fs/tmpfs/mmi-cp-watch-v7
         [ "$(sum "$tmp/expected")" = "$current" ] || fail "card and installed startup differ"
     fi
     [ "$(sum "$dest/installed.sh")" = "$launcher" ] &&
@@ -192,18 +201,20 @@ case "$action" in
     cd "$tmp" || fail "session directory"
     ulimit -c 0 2>/dev/null
     unset MMI_DISK_RECEIVER MMI_CP_MIC MMI_BACKUP_SD
-    mkdir state || fail "session state"
-    if [ -d "$watch/lockdown" ] && [ ! -L "$watch" ] && [ ! -L "$watch/lockdown" ]; then
-        ln -s "$watch/lockdown" state/lockdown || fail "pairing directory"
+    export MMI_CP_TRACE="$tmp/manual.log"
+    if [ "$launcher" = "@START@" ]; then
+        profile_session || fail "session state"
+    elif [ -d "$watch/lockdown" ] && [ ! -L "$watch" ] && [ ! -L "$watch/lockdown" ]; then
+        mkdir state && ln -s "$watch/lockdown" state/lockdown || fail "pairing directory"
     else
-        mkdir state/lockdown || fail "pairing directory"
+        mkdir state && mkdir state/lockdown || fail "pairing directory"
     fi
     copy "$dest/cp-view" "$tmp/cp-view" "$viewer" 700 || fail "stage installed viewer"
     copy "$dest/mmi-wired" "$tmp/mmi-wired" "$receiver" 700 || fail "stage installed receiver"
     for f in MFI aa-mic wait.bin; do
         ln -s "$dest/$f" "$f" || fail "installed files unavailable"
     done
-    export MMI_AMI_VIEW=1 MMI_CP_DISPLAY="$dest/display.conf" MMI_CP_TRACE="$tmp/manual.log"
+    export MMI_AMI_VIEW=1 MMI_CP_DISPLAY="$dest/display.conf"
     ./cp-view "$dest/owner" </dev/null >/dev/null 2>&1
     result=$?
     cd / || exit 1
@@ -374,6 +385,11 @@ listen)
         fi
         known "$dir" && rm -rf "$dir" || fail "Audi restored, disk cleanup failed"
     done
+    profile_mount || fail "Audi restored, settings unavailable. Check saved profiles"
+    if ! absent "$profiles"; then
+        profile_known && profile_writable "$persist" && profile_known &&
+            rm -rf "$profiles" || fail "Audi restored, phone profiles retained"
+    fi
     status "CarPlay removed. Audi startup restored. Restart the MMI."
     ;;
 *) fail "unknown operation" ;;

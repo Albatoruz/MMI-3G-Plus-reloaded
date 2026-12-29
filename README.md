@@ -181,7 +181,7 @@ on button presses underneath the projection.
 | Track buttons | Next or previous track |
 | MENU, RADIO, MEDIA, TEL or CAR | Exit projection |
 
-The installed receiver requests up to **15 fps at 800×480** to reduce
+The installed receiver requests up to **5 fps at 800×480** to reduce
 software decoding work. The actual frame rate depends on the phone and MMI.
 
 The speaker sends continuous SBC audio to Audi’s media engine using the
@@ -272,7 +272,28 @@ Remove the card, wait ten seconds and retry BACK. The report
 in `carplay-startup.txt` describes the state **before** this attempt. Inserting
 the card again replaces it.
 
-USB pairing records stay in private RAM across disconnects until reboot.
+### Saved iPhone profiles
+
+Each iPhone has its own USB trust record. When you connect an iPhone,
+CarPlay looks up its device ID and loads that phone’s record automatically.
+The MMI keeps one accessory identity and separate AirPlay pairing entries.
+After upgrading from a build that kept pairing in RAM, approve Trust once per phone.
+A phone that revokes trust may ask again. Reinstalling preserves the records.
+
+The installed app and the SD menu’s **Start installed CarPlay** option both
+use `/mnt/efs-persist/mmi-carplay-wired`. If the settings partition is
+unavailable, the session uses temporary storage. Look for `Persistent phone
+profiles` and `USB cached pairing loaded` in the session report. Treat the
+directory and any flash backup containing it as private. Use the matching
+removal card to delete saved profiles before transferring the car.
+
+**TODO** — Limit the number of saved iPhone profiles so pairing new phones
+cannot fill the MMI’s persistent settings partition. Add a way to forget
+individual phones and check available space before saving a new record.
+The current build does not cap the number of USB trust records.
+
+### Connection troubleshooting
+
 Keep the iPhone unlocked during **Preparing pairing**. After accepting Trust,
 allow time for **Opening CarPlay service**. If the screen stalls, insert the
 card before rebooting and choose **Close**. The report contains fixed stage
@@ -280,7 +301,7 @@ names, elapsed connection checkpoints and viewer exit reasons without phone
 identifiers or pairing records.
 
 The installer reports its result in `status.txt` on the SD card. The running
-app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v6/carplay.log` until
+app keeps the session trace in `/fs/tmpfs/mmi-cp-watch-v7/carplay.log` until
 the next session or restart. A playback request in the trace cannot confirm
 that the speakers produced sound.
 

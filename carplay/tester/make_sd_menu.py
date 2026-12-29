@@ -30,7 +30,7 @@ def stock_digest(root):
 
 def wired_installer(card, sums, receiver, audio):
     checks = dict(VIEW=sums["VIEW"], PAGES=sums["PAGES"], WIRED=cksum(receiver),
-                  MIC=cksum(audio[1]))
+                  MIC=cksum(audio[1]), PROFILES=script("profiles.sh", {}).decode())
     start = script("installed.sh", checks)
     checks["START"] = cksum(start)
     hook = script("boot-hook.sh", checks)

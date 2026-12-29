@@ -15,7 +15,8 @@ mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
 # in RAM. Never copy a process list, firmware, identity or raw session log.
 boot_snapshot() (
     D=/mnt/mediadisk/mmi-carplay-wired
-    W=$RAM/mmi-cp-watch-v6
+    W=$RAM/mmi-cp-watch-v7
+    [ -d "$W" ] || W=$RAM/mmi-cp-watch-v6
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v5
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v4
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v3
@@ -31,8 +32,8 @@ boot_snapshot() (
     }
     check active-startup matches /lsd/lsd.sh /mnt/efs-system/lsd/lsd.sh
     check legacy-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
-    check previous-hook grep -q '^# MMI-wired-v5' /lsd/lsd.sh
-    check current-hook grep -q '^# MMI-wired-v6' /lsd/lsd.sh
+    check previous-hook grep -q '^# MMI-wired-v6' /lsd/lsd.sh
+    check current-hook grep -q '^# MMI-wired-v7' /lsd/lsd.sh
     check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
     check back-seen test -f "$W/back-seen"
     if [ -f "$W/back-state" ]; then
@@ -84,6 +85,7 @@ session_events() {
         # Keep event ordering and repeats. Only export exact fixed labels.
         while IFS= read -r event; do
             case "$event" in
+                "Persistent phone profiles"|"Temporary phone profiles"|"USB phone profile saved"|\
                 "Installed wired session"|"Opening display"|"Display open failed"|"Waiting screen shown"|"No input reader"|"First frame decoded"|"Session timeout"|"Input or display exit"|\
                 "SBC attach failed"|"SBC player failed"|"SBC output failed"|"SBC input failed"|"SBC play failed"|"SBC stream opened"|\
                 "SBC stream past one second"|"SBC buffer ran dry"|"SBC stream stalled"|"SBC stream fallback"|"Audio helper started"|\
