@@ -231,9 +231,11 @@ projection. The renderer currently supports only 800×480.
   in-car verification.
 
 If BACK does nothing, insert the main SD card **before restarting again**.
-Choose **Close** and wait for Audi to return. If the boot job did not create
-its working directory, the main card attempts to start the matching installed
-listener once. Remove the card, wait ten seconds and retry BACK. The report
+Choose **Close** and wait for Audi to return. The main card can start a missing
+listener or replace a stale RAM copy left by an earlier release after BACK.
+It checks the installed launcher and startup file first. This operation
+leaves flash and the media disk unchanged. Check `status.txt` for the result.
+Remove the card, wait ten seconds and retry BACK. The report
 in `carplay-startup.txt` describes the state **before** this attempt. Inserting
 the card again replaces it.
 

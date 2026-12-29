@@ -53,12 +53,20 @@ esac
 exec /bin/mv "$@"
 """)
     (tools/"mv").chmod(0o700)
+    (tools/"pidin").write_text("""#!/bin/sh
+echo j9
+if [ "$SIM_ACTIVE" = yes ] || [ -f listening-test ]; then echo waiter; fi
+""")
+    (tools/"pidin").chmod(0o700)
     env=dict(os.environ, PATH=str(tools)+":/usr/bin:/bin")
     pages=b"pages"
     viewer=b"""#!/bin/sh
 if [ "$1" = --wait-back ]; then
     if [ ! -e tried ]; then touch tried; exit 1; fi
     [ ! -e tested ] || exit 1
+    touch listening-test
+    while [ -d ../mmi-cp-install ]; do sleep .05; done
+    rm -f listening-test
     touch tested
     exit 0
 fi
@@ -219,6 +227,31 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         assert start.read_bytes()==before
         act("rescue")
         print("PASS missing boot listener relaunched without startup writes")
+        watch.rename(ram/"second-boot")
+        act(23)
+        watch.mkdir()
+        (watch/"phase").write_text("back-released")
+        (watch/"back-seen").touch()
+        (watch/"start.sh").write_bytes(b"old launcher")
+        (watch/"waiter").write_bytes(b"old viewer")
+        env["SIM_ACTIVE"]="yes"
+        act("listen")
+        assert (watch/"waiter").read_bytes()==b"old viewer"
+        del env["SIM_ACTIVE"]
+        act("listen")
+        assert "listener running" in marker.read_text()
+        assert (watch/"waiter").read_bytes()==viewer
+        assert (watch/"start.sh").read_bytes()==(app/"installed.sh").read_bytes()
+        assert (ram/"mmi-cp-watch.previous/waiter").read_bytes()==b"old viewer"
+        for _ in range(80):
+            if (watch/"lockdown/paired").exists() and not (ram/"mmi-cp-test").exists():
+                break
+            time.sleep(.05)
+        else:
+            raise AssertionError("BACK did not launch after stale listener repair")
+        assert start.read_bytes()==before
+        act("rescue")
+        print("PASS stale BACK listener after upgrade, active process guard and relaunch")
     # Power loss after moving the existing app aside, before publishing.
     act(23)
     shutil.copytree(app, disk/".mmi-carplay-wired-new")

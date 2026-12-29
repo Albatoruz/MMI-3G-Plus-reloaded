@@ -157,7 +157,7 @@ fi
 [ -f combined.tag ] && [ -f "$SD/combined-menu.tag" ] || exit "$rc"
 case "$rc" in
     0) if [ -f "$SD/ami-wired.tag" ] && [ -f installed.tag ] && [ -f manage.tag ] &&
-          [ ! -d "$RAM/mmi-cp-watch" ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ]; then
+          [ "$(sum_file disk.sh)" = "@MANAGE@" ]; then
             /bin/ksh ./disk.sh "$SD" listen
         fi
         exit 0 ;;

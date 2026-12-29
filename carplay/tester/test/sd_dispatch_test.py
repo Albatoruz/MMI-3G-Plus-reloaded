@@ -29,10 +29,13 @@ with tempfile.TemporaryDirectory() as tmp:
             sums[key] = cksum(f.read_bytes())
         if mode == "corrupt":
             (sd / "install-card/common.sh").write_text("bad")
-        run = script("fs0_menu.sh", sums).decode().replace("mount |", "echo 'test /fs/tmpfs tmpfs' |")
-        run = run.replace("/fs/tmpfs", str(ram)).replace("/etc/pci-3g_9411.cfg", str(sd / "marker"))
-        run = run.replace("/bin/ksh", "/bin/sh").replace("/mnt/efs-system", str(sd))
-        (sd / "run.sh").write_text(run)
+        def render_menu():
+            run = script("fs0_menu.sh", sums).decode().replace("mount |", "echo 'test /fs/tmpfs tmpfs' |")
+            run = run.replace("/fs/tmpfs", str(ram)).replace("/etc/pci-3g_9411.cfg", str(sd / "marker"))
+            run = run.replace("/bin/ksh", "/bin/sh").replace("/mnt/efs-system", str(sd))
+            return run.replace("/mnt/mediadisk/mmi-carplay-wired", str(sd))
+
+        (sd / "run.sh").write_text(render_menu())
         result = subprocess.run(["sh", sd / "run.sh", sd])
         assert result.returncode == (20 if mode == "cp" else int(mode == "corrupt"))
         assert not list(ram.iterdir())
@@ -43,3 +46,17 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert output.read_text().strip() == str(folder)
                 output.unlink()
         print("PASS", "retired live action refused" if mode == "cp" else mode)
+        if mode == "close":
+            # The manager must receive listen even when the stale RAM directory exists.
+            (ram / "mmi-cp-watch").mkdir()
+            (sd / "ami-wired.tag").touch()
+            (sd / "owner").touch()
+            manager = sd / "carplay_disk.sh"
+            manager.write_text('echo "$2" > "$1/dispatch"\n')
+            sums["MANAGE"] = cksum(manager.read_bytes())
+            (sd / "run.sh").write_text(render_menu())
+            subprocess.run(["sh", sd / "run.sh", sd], check=True)
+            assert (sd / "dispatch").read_text().strip() == "listen"
+            (sd / "ami-wired.tag").unlink()
+            (ram / "mmi-cp-watch").rmdir()
+            print("PASS Close checks an existing watch directory")

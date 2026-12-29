@@ -1,5 +1,5 @@
 #!/bin/ksh
-# Only dispatched after confirmation, or by the separate restore card.
+# Install and removal require confirmation or the recovery card. Close only checks RAM.
 umask 077
 SD=$1
 action=$2
@@ -114,23 +114,63 @@ absent "$next" || fail "unexpected startup staging file"
 [ "$(sum "$SD/boot-hook.sh")" = "@HOOK@" ] || fail "bad startup hook"
 current=$(sum "$start") || fail "unknown startup file"
 [ -f /lsd/lsd.sh ] && [ "$(read_sum /lsd/lsd.sh)" = "$current" ] || fail "different active startup"
-status "Checking CarPlay. Keep power on." || exit 1
+if [ "$action" = listen ]; then
+    status "Checking BACK listener."
+else
+    status "Checking CarPlay. Keep power on." || exit 1
+fi
 
 case "$action" in
 listen)
-    # A missing boot job can be started once, without changing either
-    # filesystem. Compete for the same exclusive directory as the boot job.
+    # A previous release can exit after BACK when its checksums no longer
+    # match the newly installed disk files. Its RAM directory survives.
     watch=/fs/tmpfs/mmi-cp-watch
-    absent "$watch" || exit 0
-    [ ! -f "$flash/mmi3gplus/enabled" ] && known "$dest" || exit 1
-    [ "$(sum "$factory")" = "$stock" ] || exit 1
-    cat "$SD/boot-hook.sh" "$factory" > "$tmp/expected" || exit 1
-    [ "$(sum "$tmp/expected")" = "$current" ] || exit 1
-    copy "$dest/installed.sh" "$tmp/start.sh" "@START@" 700 || exit 1
-    mkdir "$watch" || exit 0
-    mv "$tmp/start.sh" "$watch/start.sh" && cd "$watch" || exit 1
+    stale=no
+    idle_stale_watch() {
+        [ -d "$watch" ] && [ ! -L "$watch" ] &&
+            [ -f "$watch/phase" ] && [ ! -L "$watch/phase" ] || return 1
+        case "$(cat "$watch/phase")" in
+            back-released|validation-failed) ;;
+            *) return 1 ;;
+        esac
+        # A current launcher may still be preparing a session. Only
+        # reclaim an obsolete copy, and never kill or replace a process.
+        [ "$(sum "$watch/start.sh")" != "@START@" ] || return 1
+        names=$(pidin -F "%n" 2>/dev/null) || return 1
+        [ -n "$names" ] && absent /fs/tmpfs/mmi-cp-test || return 1
+        if echo "$names" | grep -e waiter -e cp-view -e mmi-wired >/dev/null; then
+            return 1
+        fi
+        return 0
+    }
+    if ! absent "$watch"; then
+        idle_stale_watch || { status "BACK listener left unchanged. See carplay-startup.txt."; exit 0; }
+        stale=yes
+    fi
+    [ ! -f "$flash/mmi3gplus/enabled" ] && known "$dest" || fail "check installed app"
+    [ "$(sum "$factory")" = "$stock" ] || fail "check Audi backup"
+    cat "$SD/boot-hook.sh" "$factory" > "$tmp/expected" || fail "cannot read startup"
+    [ "$(sum "$tmp/expected")" = "$current" ] || fail "card and installed startup differ"
+    copy "$dest/installed.sh" "$tmp/start.sh" "@START@" 700 || fail "installed launcher mismatch"
+    if [ "$stale" = yes ]; then
+        sleep 1
+        idle_stale_watch || { status "Listener state changed, left unchanged."; exit 0; }
+        # Preserve the old directory for this boot. Do not follow or delete
+        # any of its contents, including possible private pairing records.
+        prior=$watch.previous
+        absent "$prior" && mv "$watch" "$prior" || fail "cannot set aside stale listener"
+    fi
+    mkdir "$watch" || { status "Listener directory already claimed."; exit 0; }
+    mv "$tmp/start.sh" "$watch/start.sh" && cd "$watch" || fail "listener preparation"
     ( trap '' 1; exec /bin/ksh ./start.sh ) </dev/null >/dev/null 2>&1 &
-    status "Installed BACK listener requested. Wait for Audi before holding BACK."
+    for delay in 1 2 3; do
+        sleep 1
+        if [ "$(sum waiter)" = "@VIEW@" ] && pidin -F "%n" 2>/dev/null | grep waiter >/dev/null; then
+            status "BACK listener running. Remove card and hold BACK for three seconds."
+            exit 0
+        fi
+    done
+    status "Listener requested but not confirmed. Wait ten seconds and retry BACK."
     ;;
 23)
     [ "$(read_sum /lsd/lsd.jxe)" = "$menu" ] ||
