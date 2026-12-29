@@ -1,26 +1,58 @@
-/* Installed launcher. Listen to the same read-only ch8 reports as the SD
- * menu. No graphics, USB or audio ownership until a deliberate release. */
+/* Only the latest BACK gesture state is kept in the listener's private RAM.
+ * Never log raw ch8 messages or presses of other controls. */
+static void back_state(const char *state)
+{
+    FILE *f = fopen("back-state", "w");
+    if (f) { fprintf(f, "%s\n", state); fclose(f); }
+}
+
 static int wait_for_back(void)
 {
     unsigned char b[1024];
-    uint64_t down = 0;
+    uint64_t down = 0, last = 0;
+    int taps = 0, traffic = 0;
     int fd = open("/dev/ipc/ch8", O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 1;
+    if (fd < 0) { back_state("open-failed"); return 1; }
+    back_state("waiting");
     for (;;) {
         int n = read(fd, b, sizeof b);
         if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return 1;
+        if (n <= 0) { back_state("read-failed"); break; }
         if (n != 27 || b[14] != 1) continue;
         uint64_t now = aa_mono_us();
-        if (b[0] || b[3] || b[6] || b[7] || (b[1] & ~64)) down = 0;
-        else if (b[1] & 64) {
-            if (!down) down = now;
+        if (!traffic) { back_state("input-ready"); traffic = 1; }
+        if (b[0] || b[3] || b[6] || b[7] || (b[1] & ~64)) {
+            if (down || taps) back_state("interrupted");
+            down = 0;
+            taps = 0;
+        } else if (b[1] & 64) {
+            if (!down) {
+                down = now;
+                back_state("pressed");
+            }
         } else if (down) {
-            if (now-down >= 2000000ULL && now-down <= 6000000ULL) {
+            uint64_t duration = now - down;
+            down = 0;
+            if (duration >= 2000000ULL && duration <= 6000000ULL) {
+                back_state("held");
                 close(fd);
                 return 0;
             }
-            down = 0;
+            /* A second deliberate gesture for consoles that report taps
+             * instead of keeping BACK asserted for the whole hold. */
+            if (duration < 500000ULL) {
+                if (!taps || now-last > 700000ULL) taps = 1;
+                else if (now-last >= 100000ULL) ++taps;
+                last = now;
+                if (taps == 3) {
+                    back_state("triple");
+                    close(fd);
+                    return 0;
+                }
+            } else taps = 0;
+            back_state(duration > 6000000ULL ? "too-long" : "short");
         }
     }
+    close(fd);
+    return 1;
 }

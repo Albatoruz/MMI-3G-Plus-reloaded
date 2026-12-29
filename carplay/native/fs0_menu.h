@@ -51,6 +51,8 @@ static int backup_menu(cam_t *cam, char *sd)
     const int bluetooth = !combined && !access("bss-link", X_OK);
     const int manage = combined && !access("manage.tag", F_OK);
     const int wired = manage && access("wlan-probe", X_OK);
+    enum { KEEP = 22, START_INSTALLED, REINSTALL };
+    const int installed = wired && !access("installed.tag", F_OK);
     const int action = wired || access("installed.tag", F_OK) ? ADD_CP : REMOVE_CP;
     char tag[512];
     if (strlen(sd) > 450) return 1;
@@ -97,7 +99,11 @@ static int backup_menu(cam_t *cam, char *sd)
                 } else if (!wired && combined && (page == CARPLAY || page == WIRED)) {
                     if (!access("identity.tag", F_OK)) return 20;
                     page = NO_IDENTITY;
-                } else if (manage && page == action) page = action == ADD_CP ? ADD_NO : REMOVE_NO;
+                } else if (installed && page == action) page = KEEP;
+                else if (installed && page == KEEP) page = 0;
+                else if (installed && page == START_INSTALLED) return 25;
+                else if (installed && page == REINSTALL) page = ADD_NO;
+                else if (manage && page == action) page = action == ADD_CP ? ADD_NO : REMOVE_NO;
                 else if (manage && page == ADD_YES) {
                     if (wired && access("identity.tag", F_OK)) page = NO_IDENTITY;
                     else return 23;
@@ -111,6 +117,10 @@ static int backup_menu(cam_t *cam, char *sd)
             } else {
                 int right = !strcmp(key, "right\n");
                 if (!combined) page = right;
+                else if (installed && page >= KEEP && page <= REINSTALL) {
+                    if (right && page < REINSTALL) ++page;
+                    if (!right && page > KEEP) --page;
+                }
                 else if (page == WLAN_TEST) page = right ? WIRED : WLAN_TEST;
                 else if (page == WIRED) page = right ? (manage ? action : WIRED) : WLAN_TEST;
                 else if (wired && page == action) page = right ? ANDROID : 1;

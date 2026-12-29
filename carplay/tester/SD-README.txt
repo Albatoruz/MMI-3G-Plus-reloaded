@@ -19,7 +19,9 @@ CarPlay. Inserting that separate card automatically attempts removal.
 
 Choose Install CarPlay for a new installation or to replace an older one.
 Reinstalling keeps the installed identity and applies this card's display.conf.
-If BACK fails, insert the main card before restarting, select Close and
+If BACK fails, choose Install CarPlay then Start installed CarPlay.
+Keep the card inserted until Audi returns. Check carplay-manual.txt.
+For listener recovery, insert the main card before restarting, select Close and
 check carplay-startup.txt. Close also tries to start the installed listener
 if missing or stopped after an upgrade. Check status.txt for the result.
 Remove the card, wait ten seconds and retry BACK.
@@ -31,7 +33,8 @@ USB trust is cached in private RAM until the next reboot.
 2. Wait for the result and the Audi display. Read status.txt on the card.
    Retain this card, including carplay-backup/lsd.sh, for removal.
 3. After success remove the card and restart. Wait at least one minute.
-   Hold BACK for 2 to 6 seconds and release. Connect the iPhone over USB.
+   Hold BACK for 2 to 6 seconds and release, or tap BACK three times quickly
+   after installing this build. Connect the iPhone over USB.
 4. To uninstall, exit projection and insert the separate CarPlay recovery
    card. Removal starts automatically. Wait for success and restart.
    The recovery card also requires the MMI SD script runner to work.

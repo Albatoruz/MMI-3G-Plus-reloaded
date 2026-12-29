@@ -33,6 +33,14 @@ def page(n, combined=False, wired=False):
         label(44,360,("Return to Audi","Save a private flash image on the card",
               "Install or replace wired CarPlay",
               "Separate permanent installer")[selected],20,muted)
+    elif wired and n in (22,23,24):
+        label(44, 92, "CarPlay is installed", 33)
+        for i, name in enumerate(("Cancel", "Start installed CarPlay", "Reinstall CarPlay...")):
+            y = 154 + i*62
+            d.rectangle((44,y,755,y+52), "#b52d29" if i==n-22 else "#243140")
+            label(68,y+8,name,25)
+        label(44,364,("Return to the SD menu", "Start from the media disk without changing startup.",
+                      "Review the installation before confirming.")[n-22],20,muted)
     elif wired and n in (19,20,21):
         label(44,103,("CarPlay installed","CarPlay removed","CarPlay action failed")[n-19],34)
         label(44,180,("Restart the MMI, then hold BACK for 2 seconds.",
@@ -153,7 +161,7 @@ def page(n, combined=False, wired=False):
 def pages(combined=False, wired=False):
     if wired:
         # Reserve the original page numbers used by the wired viewer.
-        return encode_pages(40, lambda n: page(0 if 22 <= n <= 24 else n, True, True))
+        return encode_pages(40, lambda n: page(n, True, True))
     return encode_pages(35 if combined else 13, lambda n: page(n, combined))
 
 

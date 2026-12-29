@@ -158,7 +158,7 @@ launcher and retries the BACK listener if the input channel is unavailable.
 Session state and diagnostics stay in RAM. Removal restores Audi startup
 first and preserves unrecognized disk files.
 
-**To upgrade or reinstall**, choose **Install CarPlay** and confirm. The
+**To upgrade or reinstall**, choose **Install CarPlay → Reinstall CarPlay** and confirm. The
 installer replaces recognized earlier wired releases in one pass. It keeps
 the installed identity and original Audi startup backup, applies the card’s
 `display.conf` and skips rewriting startup if the hook already matches.
@@ -230,7 +230,17 @@ projection. The renderer currently supports only 800×480.
   tests simulate the audio devices. Microphone and camera handoff still need
   in-car verification.
 
-If BACK does nothing, insert the main SD card **before restarting again**.
+**If BACK does nothing**, insert the main SD card **before restarting again**.
+Choose **Install CarPlay → Start installed CarPlay** with the knob. This
+runs the installed programs from the media disk without reinstalling.
+Leave MIB inserted until the session ends and Audi returns. The card saves
+the session milestones in `carplay-manual.txt`. This shortcut also works
+with the immediately preceding installed release.
+
+After installing this build you can also tap BACK three times quickly.
+Check `back-state` in the next startup report for the last detected gesture.
+
+To check the listener without launching CarPlay, insert the main SD card.
 Choose **Close** and wait for Audi to return. The main card can start a missing
 listener or replace a stale RAM copy left by an earlier release after BACK.
 It checks the installed launcher and startup file first. This operation
@@ -308,7 +318,7 @@ the knob in the SD menu. See [Run a session](#run-a-session) for the phone steps
 |---|---|
 | **Close** | Default selection. Return to Audi. |
 | **Extract FS0** | Save a private flash image to the card. Optional for CarPlay. |
-| **Install CarPlay** | Install wired CarPlay or replace an earlier installation. |
+| **Install CarPlay** | Install, start the installed app or replace an earlier installation. |
 | **Install Android Auto** | Start the separate permanent Android Auto installer. |
 
 ### Acknowledgements

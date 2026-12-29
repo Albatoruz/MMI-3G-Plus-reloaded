@@ -29,6 +29,13 @@ boot_snapshot() (
     check current-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
     check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
     check back-seen test -f "$W/back-seen"
+    if [ -f "$W/back-state" ]; then
+        key_state=$(cat "$W/back-state")
+        case "$key_state" in
+            waiting|input-ready|pressed|short|too-long|interrupted|held|triple|open-failed|read-failed)
+                echo "back-state $key_state" ;;
+        esac
+    fi
     if [ -f "$W/phase" ]; then
         phase=$(cat "$W/phase")
         case "$phase" in
@@ -56,7 +63,10 @@ boot_snapshot() (
     else
         echo "process check unavailable"
     fi
-    if [ -f "$W/carplay.log" ]; then
+    session_events "$W/carplay.log"
+)
+session_events() {
+    if [ -f "$1" ]; then
         # Keep event ordering and repeats. Only export exact fixed labels.
         while IFS= read -r event; do
             case "$event" in
@@ -67,9 +77,9 @@ boot_snapshot() (
                 "USB session starting"|"USB session reconnect"|"USB session rejected"|"USB Carkit requested"|"Carkit service open"|"NCM network failed"|"USB session open"|\
                 "USB session failed"|"iAP2 client started"|"Wired session ended before first picture") echo "$event" ;;
             esac
-        done < "$W/carplay.log"
+        done < "$1"
     fi
-)
+}
 if [ -f "$SD/ami-wired.tag" ] && [ ! -L "$SD/carplay-startup.txt" ]; then
     boot_snapshot > "$SD/carplay-startup.txt" 2>/dev/null || :
 fi
@@ -161,6 +171,16 @@ case "$rc" in
             /bin/ksh ./disk.sh "$SD" listen
         fi
         exit 0 ;;
+    25) [ -f "$SD/ami-wired.tag" ] && [ -f installed.tag ] && [ -f manage.tag ] &&
+            [ "$(sum_file disk.sh)" = "@MANAGE@" ] || fail "installed launcher"
+        rm -f "$RAM/mmi-cp-manual.log"
+        /bin/ksh ./disk.sh "$SD" 25
+        result=$?
+        if [ -f "$RAM/mmi-cp-manual.log" ] && [ ! -L "$SD/carplay-manual.txt" ]; then
+            session_events "$RAM/mmi-cp-manual.log" > "$SD/carplay-manual.txt"
+            rm -f "$RAM/mmi-cp-manual.log"
+        fi
+        exit "$result" ;;
     23|24) [ -f manage.tag ] && [ "$(sum_file disk.sh)" = "@MANAGE@" ] || fail "installer"
         [ "$rc" != 24 ] || [ ! -f "$SD/ami-wired.tag" ] || fail "use recovery card for removal"
         /bin/ksh ./disk.sh "$SD" "$rc"

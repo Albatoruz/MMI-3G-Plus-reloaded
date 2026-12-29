@@ -57,6 +57,12 @@ with tempfile.TemporaryDirectory() as tmp:
             (sd / "run.sh").write_text(render_menu())
             subprocess.run(["sh", sd / "run.sh", sd], check=True)
             assert (sd / "dispatch").read_text().strip() == "listen"
+            (sd / "bin/cp-view").write_text("#!/bin/sh\nexit 25\n")
+            sums["VIEW"] = cksum((sd/"bin/cp-view").read_bytes())
+            (sd/"run.sh").write_text(render_menu())
+            subprocess.run(["sh", sd/"run.sh", sd], check=True)
+            assert (sd/"dispatch").read_text().strip()=="25"
+            print("PASS disk launch dispatch")
             (sd / "ami-wired.tag").unlink()
             (ram / "mmi-cp-watch").rmdir()
             print("PASS Close checks an existing watch directory")

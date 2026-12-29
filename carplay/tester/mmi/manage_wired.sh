@@ -53,7 +53,7 @@ known() {
 recognized() {
     [ "$current" = "$combined" ] && return 0
     case "$current" in
-        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791") return 0 ;;
+        "518639127 3325"|"2670102738 3325"|"486481324 3791"|"967645003 3791"|"1556987330 3790") return 0 ;;
     esac
     return 1
 }
@@ -76,6 +76,7 @@ finish() {
     rollback || { status "Check installation before restart. Old files retained on disk."; rc=1; }
     [ "$pending" = no ] || rm -f "$next"
     [ "$created" = no ] || rm -rf "$stage"
+    cd /
     rm -rf "$tmp"
     if [ "$flash_rw" = yes ]; then
         mount -u -r "$flash" || { status "Check flash mount, could not restore read-only mode"; rc=1; }
@@ -114,14 +115,71 @@ absent "$next" || fail "unexpected startup staging file"
 [ "$(sum "$SD/boot-hook.sh")" = "@HOOK@" ] || fail "bad startup hook"
 current=$(sum "$start") || fail "unknown startup file"
 [ -f /lsd/lsd.sh ] && [ "$(read_sum /lsd/lsd.sh)" = "$current" ] || fail "different active startup"
-if [ "$action" = listen ]; then
+# Launch from disk only. Accept the last installed release as well as this
+# card's build so a failed shortcut never forces a reinstall.
+verify_app() {
+    [ ! -f "$flash/mmi3gplus/enabled" ] && known "$dest" || fail "check installed app"
+    [ "$(sum "$factory")" = "$stock" ] || fail "check Audi backup"
+    cat "$SD/boot-hook.sh" "$factory" > "$tmp/expected" || fail "cannot read startup"
+    launcher="@START@"
+    viewer="@VIEW@"
+    pages="@PAGES@"
+    receiver="@WIRED@"
+    mic="@MIC@"
+    if [ "$current" = "1556987330 3790" ]; then
+        launcher="387534870 2427"
+        viewer="2057467365 214500"
+        pages="1863626986 1390460"
+        receiver="507272290 1117660"
+        mic="2286901504 10248"
+    else
+        [ "$(sum "$tmp/expected")" = "$current" ] || fail "card and installed startup differ"
+    fi
+    [ "$(sum "$dest/installed.sh")" = "$launcher" ] &&
+    [ "$(sum "$dest/cp-view")" = "$viewer" ] &&
+    [ "$(sum "$dest/mmi-wired")" = "$receiver" ] &&
+    [ "$(sum "$dest/wait.bin")" = "$pages" ] &&
+    [ "$(sum "$dest/aa-mic")" = "$mic" ] &&
+    [ -s "$dest/MFI/certificate.p7b" ] && [ -s "$dest/MFI/identity.pk8" ] ||
+        fail "installed files do not match startup"
+}
+if [ "$action" = listen ] || [ "$action" = 25 ]; then
     status "Checking BACK listener."
 else
     status "Checking CarPlay. Keep power on." || exit 1
 fi
 
 case "$action" in
+25)
+    verify_app
+    # The installer lock excludes the background shortcut for this session.
+    # Only session state and symlinks live in the private temporary directory.
+    status "Starting installed CarPlay. Keep the SD card inserted."
+    cd "$tmp" || fail "session directory"
+    ulimit -c 0 2>/dev/null
+    unset MMI_DISK_RECEIVER MMI_CP_MIC MMI_BACKUP_SD
+    watch=/fs/tmpfs/mmi-cp-watch
+    mkdir state || fail "session state"
+    if [ -d "$watch/lockdown" ] && [ ! -L "$watch" ] && [ ! -L "$watch/lockdown" ]; then
+        ln -s "$watch/lockdown" state/lockdown || fail "pairing directory"
+    else
+        mkdir state/lockdown || fail "pairing directory"
+    fi
+    for f in MFI mmi-wired aa-mic wait.bin; do
+        ln -s "$dest/$f" "$f" || fail "installed files unavailable"
+    done
+    export MMI_AMI_VIEW=1 MMI_CP_DISPLAY="$dest/display.conf" MMI_CP_TRACE="$tmp/manual.log"
+    "$dest/cp-view" "$dest/owner" </dev/null >/dev/null 2>&1
+    result=$?
+    cd / || exit 1
+    if [ -f "$tmp/manual.log" ]; then
+        cp "$tmp/manual.log" /fs/tmpfs/mmi-cp-manual.log
+    fi
+    [ "$result" = 0 ] || fail "installed viewer exited $result"
+    status "Installed CarPlay session ended."
+    ;;
 listen)
+    verify_app
     # A previous release can exit after BACK when its checksums no longer
     # match the newly installed disk files. Its RAM directory survives.
     watch=/fs/tmpfs/mmi-cp-watch
@@ -135,7 +193,7 @@ listen)
         esac
         # A current launcher may still be preparing a session. Only
         # reclaim an obsolete copy, and never kill or replace a process.
-        [ "$(sum "$watch/start.sh")" != "@START@" ] || return 1
+        [ "$(sum "$watch/start.sh")" != "$launcher" ] || return 1
         names=$(pidin -F "%n" 2>/dev/null) || return 1
         [ -n "$names" ] && absent /fs/tmpfs/mmi-cp-test || return 1
         if echo "$names" | grep -e waiter -e cp-view -e mmi-wired >/dev/null; then
@@ -147,11 +205,7 @@ listen)
         idle_stale_watch || { status "BACK listener left unchanged. See carplay-startup.txt."; exit 0; }
         stale=yes
     fi
-    [ ! -f "$flash/mmi3gplus/enabled" ] && known "$dest" || fail "check installed app"
-    [ "$(sum "$factory")" = "$stock" ] || fail "check Audi backup"
-    cat "$SD/boot-hook.sh" "$factory" > "$tmp/expected" || fail "cannot read startup"
-    [ "$(sum "$tmp/expected")" = "$current" ] || fail "card and installed startup differ"
-    copy "$dest/installed.sh" "$tmp/start.sh" "@START@" 700 || fail "installed launcher mismatch"
+    copy "$dest/installed.sh" "$tmp/start.sh" "$launcher" 700 || fail "installed launcher mismatch"
     if [ "$stale" = yes ]; then
         sleep 1
         idle_stale_watch || { status "Listener state changed, left unchanged."; exit 0; }
@@ -165,7 +219,7 @@ listen)
     ( trap '' 1; exec /bin/ksh ./start.sh ) </dev/null >/dev/null 2>&1 &
     for delay in 1 2 3; do
         sleep 1
-        if [ "$(sum waiter)" = "@VIEW@" ] && pidin -F "%n" 2>/dev/null | grep waiter >/dev/null; then
+        if [ "$(sum waiter)" = "$viewer" ] && pidin -F "%n" 2>/dev/null | grep waiter >/dev/null; then
             status "BACK listener running. Remove card and hold BACK for three seconds."
             exit 0
         fi

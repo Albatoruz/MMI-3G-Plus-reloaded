@@ -33,9 +33,18 @@ def run(wd, args, inputs, expected):
                 send(1,0)
                 time.sleep(.15)
                 assert proc.poll() is None
-                send(1,64)
-                time.sleep(2.15)
-                send(1,0)
+                if inputs == ["triple"]:
+                    send(6,1)  # cancel the preceding short press
+                    for i in range(3):
+                        send(1,64)
+                        send(1,0)
+                        time.sleep(.17)
+                        if i < 2:
+                            assert proc.poll() is None
+                else:
+                    send(1,64)
+                    time.sleep(2.15)
+                    send(1,0)
             else:
                 for _ in range(150):
                     if (wd/"layers").exists():
@@ -72,7 +81,10 @@ with tempfile.TemporaryDirectory() as work:
     for name in ("manage.tag","combined.tag","fs0-backup.tag","identity.tag"):
         (wd/name).touch()
     run(wd,"--wait-back",[],0)
-    print("PASS short BACK ignored and deliberate BACK release accepted")
+    assert (wd/"back-state").read_text().strip()=="held"
+    run(wd,"--wait-back",["triple"],0)
+    assert (wd/"back-state").read_text().strip()=="triple"
+    print("PASS short BACK ignored, long release and triple tap accepted")
     for inputs, expected in [(["ok"],0),([1,"ok"],22),([2,"ok","ok","back"],0),
                              ([2,"ok",1,"ok"],23),([3,"ok",1,"ok"],21)]:
         run(wd,"fs0-pages.bin",inputs,expected)
@@ -80,5 +92,7 @@ with tempfile.TemporaryDirectory() as work:
     run(wd,"fs0-pages.bin",[2,"ok",1,"ok","back"],0)
     (wd/"installed.tag").touch()
     (wd/"identity.tag").touch()
-    run(wd,"fs0-pages.bin",[2,"ok",1,"ok"],23)
+    run(wd,"fs0-pages.bin",[2,"ok",1,"ok"],25)
+    run(wd,"fs0-pages.bin",[2,"ok",2,"ok",1,"ok"],23)
+    run(wd,"fs0-pages.bin",[2,"ok","ok","ok"],0)
     print("PASS extraction, cancel, install, Android Auto, missing identity and reinstall")

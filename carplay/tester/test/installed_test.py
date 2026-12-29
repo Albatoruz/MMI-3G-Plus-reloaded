@@ -94,7 +94,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
         else:
             manager = manager.replace(expected,cksum(previous))
         old_starts.append(previous)
-    for pin, expected in [("4277248685 2018","486481324 3791"), ("3090044674 2018","967645003 3791")]:
+    for pin, expected in [("4277248685 2018","486481324 3791"), ("3090044674 2018","967645003 3791"), ("387534870 2427","1556987330 3790")]:
         v2=(sd/"boot-hook.sh").read_text().replace(cksum((sd/"installed.sh").read_bytes()),pin).encode()+factory
         if real:
             assert cksum(v2)==expected
@@ -138,6 +138,16 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     assert installed==(sd/"boot-hook.sh").read_bytes()+factory
     assert backup.read_bytes()==factory==(sd/"carplay-backup/lsd.sh").read_bytes()
     assert (app/"MFI/identity.pk8").stat().st_mode & 0o077 == 0
+    # Manual launch uses disk executables, even with no SD executables.
+    (sd/"bin").rename(sd/"offline")
+    act(25)
+    assert (ram/"mmi-cp-manual.log").read_text().strip()=="projected"
+    assert start.read_bytes()==installed and not (ram/"mmi-cp-install").exists()
+    (sd/"offline").rename(sd/"bin")
+    (app/"cp-view").write_bytes(b"broken")
+    act(25,False)
+    (app/"cp-view").write_bytes(viewer)
+    print("PASS direct launch from disk, unchanged startup, modified viewer refused")
     # Same-build reinstall replaces the program without writing flash.
     env["FAIL_MV"]="startup"
     (app/"mmi-wired").write_bytes(b"old")
@@ -260,7 +270,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && touch state/lockdown/paired && 
     act("rescue")
     assert start.read_bytes()==factory and not list(disk.iterdir())
     print("PASS recovery from an interrupted directory swap")
-    print("PASS four previous releases, same-version reinstall, rollback, identity and recovery")
+    print("PASS five previous releases, same-version reinstall, rollback, identity and recovery")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 
