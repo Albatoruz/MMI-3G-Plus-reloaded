@@ -10,6 +10,9 @@ typedef struct {
     void *lib, *dev; int registered, nb;
     const char *step;                           /* what failed */
     int err;
+#ifdef AMI_AVC
+    int display_w, display_h;
+#endif
 } lmfb_t;
 int  lmfb_open(lmfb_t *f, int id, int w, int h, unsigned flags);    /* 0 = ok */
 int  lmfb_flip(lmfb_t *f);                      /* show buffer cur, then fetch the next one to draw into */

@@ -111,7 +111,19 @@ int fbs_open(void (*log)(const char *, ...))
 #ifdef SIGPIPE
     signal(SIGPIPE, SIG_IGN);
 #endif
-    if (lmfb_open(&fb, LAYER, W, H, LMFB_ARGB8888 | LMFB_CPU_FAST)) {
+    int opened = lmfb_open(&fb, LAYER, W, H, LMFB_ARGB8888 | LMFB_CPU_FAST);
+#ifdef AMI_AVC
+    if (getenv("MMI_AMI_VIEW")) {
+        if (!fb.display_w || !fb.display_h) {
+            say("Display mode unavailable, assuming %dx%d", W, H);
+        } else if (fb.display_w != W || fb.display_h != H) {
+            say("Display mode %dx%d unsupported, leaving CarPlay", fb.display_w, fb.display_h);
+            lmfb_close(&fb);
+            return -1;
+        } else say("Display mode %dx%d from QNX", fb.display_w, fb.display_h);
+    }
+#endif
+    if (opened) {
         say("screen: %s failed (%d)", fb.step, fb.err); lmfb_close(&fb); return -1;
     }
     if (!(dec = h264bsdAlloc())) { say("screen: no memory"); lmfb_close(&fb); return -1; }
@@ -205,6 +217,11 @@ int fbs_want_key(void)
     return 1;
 }
 
+#ifdef AMI_AVC
+static unsigned draws;
+unsigned fbs_draws(void) { return draws; }
+#endif
+
 static void picture(const u8 *pic)
 {
     const u32 *now = fast_map(pic, MBS);
@@ -218,8 +235,27 @@ static void picture(const u8 *pic)
     t = aa_mono_us(); st.draw += t - u;
     flip_start(); ready = 1;
     if (first && allowed) { first = 0; flip_wait(); if (!fbs_show()) say("screen: first picture shown"); }
+#ifdef AMI_AVC
+    draws++;
+#endif
     st.n++;
 }
+
+#ifdef AMI_AVC
+void fbs_planar(const unsigned char *pic, const unsigned char *rows, int full_range)
+{
+    u32 *map = fast_map(pic, MBS);
+    int row, col;
+    if (!map || failed) return;
+    if (!ready) yuv_init(full_range);
+    bad_size = 0;
+    for (row=0; row<H/16; row++) if (rows[row]) {
+        u32 stamp = fast_new();
+        for (col=0;col<W/16;col++) map[row*(W/16)+col] = stamp;
+    }
+    picture(pic);
+}
+#endif
 
 void fbs_push(unsigned char *d, int n)
 {
@@ -239,7 +275,14 @@ void fbs_push(unsigned char *d, int n)
                 if (err) need_key = 1;
                 if (!bad_size) picture(pic);
             }
-        } else if (r >= H264BSD_ERROR) { need_key = 1; if (!used) break; }
+        } else if (r >= H264BSD_ERROR) {
+#ifdef AMI_AVC
+            static unsigned errors;
+            if (++errors <= 4) say("AVC h264bsd error=%d",r);
+#endif
+            need_key = 1;
+            if (!used) break;
+        }
     }
     t = aa_mono_us(); st.dec += t - t0;
     if (t - t0 > st.worst) st.worst = t - t0;

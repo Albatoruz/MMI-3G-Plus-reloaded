@@ -1,0 +1,2675 @@
+SPDX-License-Identifier: GPL-3.0-only
+Audi MMI wired CarPlay port, modified 2026-12-30.
+Based on CPL-CIC_Plugin, Copyright (C) 2026 CPL-CIC_Plugin contributors.
+The Audi modifications in this patch are licensed under GNU GPL version 3.
+See carplay/LICENSE and third_party/bmw-cic-mmi/NOTICE.
+Changes include the QNX receiver, USB transport, phone profiles, decoder
+compatibility and simulated phone tests.
+
+diff --git a/com/c64avc/src/c64avc_cabac.c b/com/c64avc/src/c64avc_cabac.c
+index 78ac19b..2e12acf 100644
+--- a/com/c64avc/src/c64avc_cabac.c
++++ b/com/c64avc/src/c64avc_cabac.c
+@@ -157,7 +157,7 @@ const uint16_t cab_tr[128] = {
+ /* Renormalisation shift: number of left shifts that bring r (1..511) to >= 256 */
+ #if defined(_TMS320C6X)
+ #define NORM_SHIFT(r) ((uint32_t)_lmbd(1u, (r)) - 23u)
+-#elif defined(__GNUC__)
++#elif defined(__GNUC__) && (__GNUC__ * 100 + __GNUC_MINOR__ >= 304)
+ #define NORM_SHIFT(r) ((uint32_t)__builtin_clz(r) - 23u)
+ #else
+ static uint32_t norm_shift_c(uint32_t r)
+@@ -640,7 +640,7 @@ typedef char cabac_layout_check[(offsetof(c64avc_cabac_t, range) == 0u && offset
+ /* Index of the lowest set bit of x != 0 */
+ #if defined(_TMS320C6X)
+ #define LOW_BIT(x) (31u - (uint32_t)_lmbd(1u, (x) & (0u - (x))))
+-#elif defined(__GNUC__)
++#elif defined(__GNUC__) && (__GNUC__ * 100 + __GNUC_MINOR__ >= 304)
+ #define LOW_BIT(x) ((uint32_t)__builtin_ctz(x))
+ #else
+ static uint32_t low_bit_c(uint32_t x)
+diff --git a/cpl/mmi/build.sh b/cpl/mmi/build.sh
+new file mode 100644
+index 0000000..9914551
+--- /dev/null
++++ b/cpl/mmi/build.sh
+@@ -0,0 +1,48 @@
++#!/bin/sh
++# Standalone wired receiver. Run with the QNX SH4 compiler on PATH.
++set -eu
++cd "$(dirname "$0")/.."
++cc=${CC:-ntosh-gcc-3.3.5}
++out=${1:?absolute build directory required}
++case $out in /*) ;; *) exit 2;; esac
++mkdir -p "$out"
++mb=${MBEDTLS_DIR:-../aa/third_party/mbedtls}
++set --
++for f in "$mb"/library/*.c src/common/*.c src/mfi/*.c src/iap2/*.c src/wired/*.c src/airplay/*.c src/airplay/*.S \
++ src/lwip_port/sys_arch.c src/net/cp_net.c src/net/ncm.c src/cic/cic_entropy.c src/cic/usb_qnx.c src/cic/usb_iphone_qnx.c \
++ $(awk '$1=="lwip" || $1=="monocypher"{print "third_party/"$1"/"$2}' third_party/sources.txt) mmi/receiver.c; do
++ case "$f" in */net_sockets.c|*/timing.c|*/ap_mirror.c|*/ap_fairplay.c) continue;; esac
++ obj="$out/$(basename "$(dirname "$f")")_$(basename "$f").o"
++ case "$f" in *.S) sed "s/!.*//" "$f" > "$obj.S"; f="$obj.S";; esac
++ "$cc" -ml -m4 -O2 -std=gnu99 -fno-strict-aliasing -DMMI_AMI -D_QNX_SOURCE -Isrc -Isrc/common -Isrc/cic \
++  -I"$mb/include" -I"$mb/library" '-DMBEDTLS_USER_CONFIG_FILE=<mbedtls_user_config.h>' \
++  -Isrc/lwip_port -Ithird_party/lwip/src/include -Ithird_party/monocypher/src -Ithird_party/monocypher/src/optional \
++  -c "$f" -o "$obj"
++ set -- "$@" "$obj"
++done
++python3 tools/verify_sh4_chacha.py --chacha "$out/airplay_ap_chacha20_sh4.S.o" \
++    --poly "$out/airplay_ap_poly1305_sh4.S.o"
++"$cc" -ml -m4 -o "$out/mmi-wired" "$@" -lgcc -lusbdi -lm
++
++# Optional relocatable WLAN receiver core for a platform RFCOMM adapter.
++if [ "${BUILD_WLAN_CORE:-0}" = 1 ]; then
++    "$cc" -ml -m4 -O2 -std=gnu99 -fno-strict-aliasing -DMMI_AMI -D_QNX_SOURCE -DMMI_NATIVE_SOCKETS \
++        -Isrc -Isrc/common -c src/airplay/ap_net_lwip.c -o "$out/native-net.o"
++    "$cc" -ml -m4 -O2 -std=gnu99 -D_QNX_SOURCE -DMMI_WLAN -Isrc -Isrc/common \
++        -c mmi/receiver.c -o "$out/wlan-receiver.o"
++    set --
++    "$cc" -ml -m4 -O2 -std=gnu99 -D_QNX_SOURCE -Isrc/common -c mmi/audi_stream.c -o "$out/audi-stream.o"
++    for src in src/bt/*.c mmi/h4.c; do
++        obj="$out/$(basename "$src").o"
++        "$cc" -ml -m4 -O2 -std=gnu99 -D_QNX_SOURCE -Isrc -Isrc/common -c "$src" -o "$obj"
++        set -- "$@" "$obj"
++    done
++    for obj in "$out"/airplay_*.o "$out"/common_*.o "$out"/iap2_*.o "$out"/mfi_*.o \
++        "$out"/library_*.o "$out"/src_monocypher.c.o "$out"/optional_*.o "$out"/cic_cic_entropy.c.o; do
++        case "$obj" in */airplay_ap_net_lwip.c.o) continue;; esac
++        set -- "$@" "$obj"
++    done
++    "$cc" -ml -m4 -nostdlib -Wl,-r "$@" "$out/native-net.o" "$out/audi-stream.o" "$out/wlan-receiver.o" -o "$out/mmi-wlan-core.o"
++    "$cc" -ml -m4 -O2 -std=gnu99 -D_QNX_SOURCE -Isrc -Isrc/common mmi/wlan_main.c \
++        "$out/mmi-wlan-core.o" -lsocket -lgcc -lm -o "$out/mmi-wlan"
++fi
+diff --git a/cpl/mmi/display.h b/cpl/mmi/display.h
+new file mode 100644
+index 0000000..a3b9ea5
+--- /dev/null
++++ b/cpl/mmi/display.h
+@@ -0,0 +1,57 @@
++/* Wired Audi only. The GF mode carries pixels, not the panel diagonal.
++ * One optional ASCII line. Never execute configuration as shell input. */
++static int mm_digits(const char *s, size_t n)
++{
++    int value = 0;
++    if (n < 2 || n > 3) return 0;
++    while (n--) {
++        if (*s < '0' || *s > '9') return 0;
++        value = value * 10 + (*s++ - '0');
++    }
++    return value;
++}
++
++static const char *panel_size(const char *path, struct airplay_config *ac)
++{
++    FILE *f;
++    char line[16];
++    size_t n;
++    const char *invalid = "invalid display.conf, 7 inch fallback";
++    const char *fallback = "7 inch fallback";
++    if (!path || !(f = fopen(path, "rb"))) return fallback;
++    n = fread(line, 1, sizeof line, f);
++    if (ferror(f)) n = 0;
++    fclose(f);
++    if (n && line[n-1] == '\n') --n;
++    if (n && line[n-1] == '\r') --n;
++    if (n == 4 && !memcmp(line, "auto", 4)) return fallback;
++    if (n >= 9 && !memcmp(line, "mm=", 3) && line[6] == 'x') {
++        int w = mm_digits(line+3, 3), h = mm_digits(line+7, n-7);
++        if (w < 100 || w > 300 || h < 50 || h > 180 || w <= h) return invalid;
++        ac->width_mm = w;
++        ac->height_mm = h;
++        return "SD measured";
++    }
++    if (n != 12 || memcmp(line, "diagonal=", 9) ||
++        line[9] < '5' || line[9] > '9' || line[10] != '.' ||
++        line[11] < '0' || line[11] > '9') return invalid;
++    int tenths = (line[9]-'0')*10 + line[11]-'0';
++    /* Project diagonal onto a square-pixel 5:3 panel. */
++    ac->width_mm = (tenths * 21781 + 5000) / 10000;
++    ac->height_mm = (tenths * 13068 + 5000) / 10000;
++    return "SD diagonal";
++}
++
++static void wired_display(struct airplay_config *ac)
++{
++    char event[112];
++    ac->width_px = 800;
++    ac->height_px = 480;
++    ac->width_mm = 152;
++    ac->height_mm = 91;
++    const char *source = panel_size(getenv("MMI_CP_DISPLAY"), ac);
++    snprintf(event, sizeof event, "CarPlay %dx%d pixels %dx%d mm (%s)",
++             ac->width_px, ac->height_px, ac->width_mm, ac->height_mm,
++             source);
++    milestone(event);
++}
+diff --git a/cpl/mmi/receiver.c b/cpl/mmi/receiver.c
+new file mode 100644
+index 0000000..ca57e16
+--- /dev/null
++++ b/cpl/mmi/receiver.c
+@@ -0,0 +1,417 @@
++/* SPDX-License-Identifier: GPL-3.0-only
++ * One wired session. stdin carries commands, stdout carries framed media.
++ * Keep CIC controller recovery and the HmiMain plugin out of this process. */
++#include <pthread.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include "airplay/airplay.h"
++#include "iap2/iap2.h"
++#ifdef MMI_WLAN
++#include "wlan.h"
++#include "audi_stream.h"
++#else
++#include "usb_iphone.h"
++#include "wired/ami_progress.h"
++#include "cp_log.h"
++#include "usb_recover_qnx.h"
++
++void cp_ehci_log(const char *when) {}
++void cp_ehci_log_queues(void) {}
++int cp_ehci_connected(void) { return -1; }
++int cp_ehci_port_cycle(void) { return -1; }
++int cp_iousb_stop(void) { return -1; }
++int cp_iousb_start(void) { return -1; }
++int cicplay_stopping(void) { return 0; }
++
++#endif
++
++static pthread_mutex_t output = PTHREAD_MUTEX_INITIALIZER;
++static void packet(int kind, const uint8_t *p, size_t n)
++{
++    uint8_t h[4] = {kind, n >> 16, n >> 8, n};
++    if (n > 1048576) _exit(2);
++    pthread_mutex_lock(&output);
++    if (fwrite(h, 1, 4, stdout) != 4 || (n && fwrite(p, 1, n, stdout) != n) || fflush(stdout))
++        _exit(2);
++    pthread_mutex_unlock(&output);
++}
++
++static void milestone(const char *event);
++
++/* AVCDecoderConfigurationRecord -> Annex B parameter sets. */
++static int parameter_sets(uint8_t *dst, const uint8_t *p, size_t n)
++{
++    int group, count, used = 0;
++    if (n < 7 || p[0] != 1 || (p[4] & 3) != 3) return 0;
++    p += 5; n -= 5;
++    for (group = 0; group < 2; ++group) {
++        if (!n) return 0;
++        count = *p++ & (group ? 255 : 31); --n;
++        if (!count) return 0;
++        while (count--) {
++            int len;
++            if (n < 2) return 0;
++            len = p[0] * 256 + p[1]; p += 2; n -= 2;
++            if (!len || len > n || used + 4 + len > 512 || (p[0] & 31) != 7 + group) return 0;
++            memcpy(dst + used, "\0\0\0\1", 4); used += 4;
++            memcpy(dst + used, p, len); used += len;
++            p += len; n -= len;
++        }
++    }
++    return used;
++}
++static void config(void *u, int type, enum airplay_video_codec codec, const uint8_t *p, size_t n)
++{
++    uint8_t sets[512];
++    int len;
++    if (codec != AIRPLAY_VIDEO_H264) {
++        milestone("Codec unsupported: HEVC");
++        _exit(3);
++    }
++    len = parameter_sets(sets, p, n);
++    if (!len) {
++        milestone("Codec invalid or unsupported avcC");
++        _exit(3);
++    }
++    packet('V', sets, len);
++}
++static void frame(void *u, int type, const uint8_t *p, size_t n, uint64_t ts)
++{
++    static int seen;
++    if (n && !seen) {
++        seen = 1;
++        milestone("First compressed video payload");
++    }
++    if (n) packet('V', p, n);
++}
++
++/* Downmix and average input frames per output sample. Keep the fractional
++ * phase and any unfinished average across packet boundaries. */
++struct mix { int channels, rate, phase, sum, count; };
++static struct mix streams[3];
++static void audio_open(void *u, int type, const struct airplay_audio_format *fmt)
++{
++    struct mix *m;
++    if (type < 100 || type > 102) return;
++    m = &streams[type - 100];
++    memset(m, 0, sizeof *m);
++    if (fmt->codec == AIRPLAY_AUDIO_LPCM && (fmt->channels == 1 || fmt->channels == 2) &&
++        fmt->sample_rate >= 8000 && fmt->sample_rate <= 48000) {
++        m->channels = fmt->channels;
++        m->rate = fmt->sample_rate;
++    }
++}
++static void pcm(void *u, int type, const uint8_t *p, size_t n, uint32_t ts, uint16_t seq)
++{
++    struct mix *m;
++    uint8_t buf[4096];
++    int used = 0;
++    if (type < 100 || type > 102) return;
++    m = &streams[type - 100];
++    if (!m->rate || n % (2*m->channels)) return;
++    while (n) {
++        int ch;
++        for (ch = 0; ch < m->channels; ch++) {
++            m->sum += (int16_t)(p[0]*256 + p[1]); ++m->count;
++            p += 2; n -= 2;
++        }
++        m->phase += 16000;
++        if (m->phase >= m->rate) {
++            uint16_t v = m->sum / m->count;
++            m->sum = m->count = 0;
++            while (m->phase >= m->rate) {
++                m->phase -= m->rate;
++                buf[used++] = v; buf[used++] = v >> 8;
++                if (used == sizeof buf) { packet('A', buf, used); used = 0; }
++            }
++        }
++    }
++    if (used) packet('A', buf, used);
++}
++
++/* Only the receiver can request capture. Each M line on stdin is followed
++ * by 128 mono samples at 16 kHz. Fit even a 48 kHz packet in 768 bytes. */
++static pthread_mutex_t mic_lock = PTHREAD_MUTEX_INITIALIZER;
++static int mic_rate, mic_phase;
++static void mic_open(void *u, const struct airplay_audio_format *f)
++{
++    pthread_mutex_lock(&mic_lock);
++    mic_phase = 0;
++    mic_rate = f->codec == AIRPLAY_AUDIO_LPCM && f->channels == 1 &&
++        f->sample_rate >= 8000 && f->sample_rate <= 48000 ? f->sample_rate : 0;
++    pthread_mutex_unlock(&mic_lock);
++    packet(mic_rate ? 'M' : 'm', NULL, 0);
++}
++static void mic_close(void *u)
++{
++    pthread_mutex_lock(&mic_lock);
++    mic_rate = 0;
++    pthread_mutex_unlock(&mic_lock);
++    packet('m', NULL, 0);
++}
++static void microphone(struct airplay_server *ap, const uint8_t *src)
++{
++    uint8_t buf[768];
++    int i, used = 0;
++    pthread_mutex_lock(&mic_lock);
++    for (i=0; i<256; i+=2) {
++        mic_phase += mic_rate;
++        while (mic_phase >= 16000) {
++            buf[used++] = src[i+1]; buf[used++] = src[i];
++            mic_phase -= 16000;
++        }
++    }
++    pthread_mutex_unlock(&mic_lock);
++    if (used) airplay_mic_send(ap, buf, used, used/2);
++}
++static void command(void *u, const char *name, const char *params)
++{
++    if (name && !strcmp(name, "requestUI")) packet('H', NULL, 0);
++}
++#ifdef MMI_WLAN
++static pthread_mutex_t link_lock = PTHREAD_MUTEX_INITIALIZER;
++static struct iap2_client *wireless_client;
++
++static void attach_tunnel(void *user, struct cp_stream *stream)
++{
++    pthread_mutex_lock(&link_lock);
++    int attached = wireless_client && !iap2_attach_tunnel(wireless_client, stream);
++    pthread_mutex_unlock(&link_lock);
++    if (!attached) stream->close(stream);
++}
++
++static void stage(void *user, enum iap2_link link, enum iap2_stage state)
++{
++    milestone(iap2_stage_name(state));
++    if (link != IAP2_LINK_TUNNEL || state != IAP2_STAGE_SUBSCRIBED) return;
++    pthread_mutex_lock(&link_lock);
++    if (wireless_client) iap2_close_bluetooth(wireless_client);
++    pthread_mutex_unlock(&link_lock);
++}
++#endif
++
++#ifndef MMI_WLAN
++#ifdef MMI_AMI
++void ami_progress(int page, const char *event)
++{
++    milestone(event);
++    if (!getenv("MMI_AMI_VIEW")) return;
++    FILE *f = fopen("ami.page", "wb");
++    if (f) { fputc(page, f); fclose(f); }
++}
++#endif
++static void wired_stage(void *user, enum iap2_link link, enum iap2_stage stage)
++{
++    milestone(iap2_stage_name(stage));
++}
++#endif
++
++static void closed(void *u, enum iap2_link link, enum iap2_close_reason why, const char *detail)
++{
++#ifdef MMI_WLAN
++    if (link == IAP2_LINK_BLUETOOTH && why == IAP2_CLOSE_STOPPED) return;
++#else
++    milestone(iap2_close_reason_name(why));
++#endif
++    packet('E', NULL, 0);
++}
++static void milestone(const char *event);
++static void input(struct airplay_server *ap, const char *key)
++{
++    static const char *names[] = {"ok","home","back","play","next","prev","search"};
++    static const enum airplay_button buttons[] = {AIRPLAY_BUTTON_SELECT, AIRPLAY_BUTTON_HOME,
++        AIRPLAY_BUTTON_BACK, AIRPLAY_BUTTON_PLAY_PAUSE, AIRPLAY_BUTTON_NEXT, AIRPLAY_BUTTON_PREVIOUS, AIRPLAY_BUTTON_SIRI};
++    int i;
++    static unsigned seen;
++    int rc = 0;
++    unsigned bit = 0;
++    if (!strcmp(key,"nav")) {
++        bit = 1;
++        rc = airplay_request_ui(ap,"maps:");
++    }
++    if (!strcmp(key,"refresh")) airplay_force_key_frame(ap);
++    if (!strcmp(key,"left") || !strcmp(key,"right")) {
++        bit = 2;
++        rc = airplay_knob(ap, key[0]=='l' ? -1 : 1);
++    }
++    for (i=0; i<3; i++) {
++        size_t n = strlen(names[i]);
++        if (!strncmp(key,names[i],n) && (key[n]=='+' || key[n]=='-') && !key[n+1]) {
++            bit = key[n]=='+' ? 4 : 8;
++            rc = airplay_button(ap,buttons[i],key[n]=='+');
++            break;
++        }
++    }
++    for (i=0; i<7; i++) if (!strcmp(key,names[i])) {
++        bit = 4;
++        rc = airplay_button(ap,buttons[i],true);
++        rc |= airplay_button(ap,buttons[i],false);
++    }
++    if (bit && !(seen & (rc ? bit << 4 : bit))) {
++        seen |= rc ? bit << 4 : bit;
++        milestone(rc ? "Control send failed" : bit == 1 ? "Maps requested" :
++                  bit == 2 ? "Wheel sent" : bit == 8 ? "Release sent" : "Button sent");
++    }
++    if (!strcmp(key,"up") || !strcmp(key,"down") || !strcmp(key,"dleft") || !strcmp(key,"dright")) {
++        airplay_tilt(ap, !strcmp(key,"dleft") ? -127 : !strcmp(key,"dright") ? 127 : 0,
++                     !strcmp(key,"up") ? -127 : !strcmp(key,"down") ? 127 : 0);
++        airplay_tilt(ap,0,0);
++    }
++}
++/* Only fixed startup events go to the optional SD trace. */
++static void milestone(const char *event)
++{
++    const char *path = getenv("MMI_CP_TRACE");
++    if (!path) return;
++    FILE *log = fopen(path, "a");
++    if (log) {
++        fprintf(log, "%s\n", event);
++        fclose(log);
++    }
++}
++
++static void run_controls(struct airplay_server *ap)
++{
++    char key[64];
++    setvbuf(stdin,NULL,_IONBF,0);
++    while (fgets(key,sizeof key,stdin)) {
++        key[strcspn(key,"\r\n")] = 0;
++        if (!strcmp(key,"quit")) break;
++        if (!strcmp(key,"M")) {
++            uint8_t samples[256];
++            if (fread(samples, 1, sizeof samples, stdin) != sizeof samples) break;
++            microphone(ap, samples);
++        } else input(ap,key);
++    }
++}
++
++#ifdef MMI_WLAN
++int mmi_wlan_session(struct cp_stream *bluetooth, struct iap2_wireless_config network,
++                     struct cp_mfi *identity, const char *state_dir)
++{
++    if (!bluetooth || !identity || !state_dir || network.ip_address_count != 1 ||
++        !network.ip_addresses[0] || !network.bluetooth_mac || !network.ssid ||
++        !network.passphrase || !network.passphrase[0]) return 1;
++    struct airplay_config ac = {0};
++    static const struct airplay_callbacks cb = {
++        .video_config=config, .video_frame=frame, .iap_tunnel=attach_tunnel,
++        .audio_open=audio_open, .audio_packet=pcm, .command=command,
++        .mic_open=mic_open, .mic_close=mic_close
++    };
++    static const struct iap2_callbacks icb = {.on_stage=stage, .on_closed=closed};
++    ac.name = network.name;
++    ac.model = network.model;
++    ac.manufacturer = network.manufacturer;
++    ac.bluetooth_address = network.bluetooth_mac;
++    ac.microphone = getenv("MMI_CP_MIC") != NULL;
++    ac.listen_address = network.ip_addresses[0];
++    ac.storage_dir = state_dir;
++    ac.knob_primary = true;
++    ac.width_px = 800;
++    ac.height_px = 480;
++    ac.max_fps = 30;
++    ac.entertainment_sample_rate = 48000;
++    ac.mfi = identity;
++    struct airplay_server *ap = airplay_start(&ac, &cb, NULL);
++    if (!ap) return 1;
++    milestone("WLAN listener started");
++    network.airplay_port = airplay_port(ap);
++    network.device_id = airplay_device_id(ap);
++    network.public_key_hex = airplay_public_key_hex(ap);
++    network.source_version = airplay_source_version(ap);
++    pthread_mutex_lock(&link_lock);
++    struct iap2_client *client = iap2_wireless_start(bluetooth, &network, identity, &icb, NULL);
++    wireless_client = client;
++    pthread_mutex_unlock(&link_lock);
++    if (client) {
++        run_controls(ap);
++        pthread_mutex_lock(&link_lock);
++        wireless_client = NULL;
++        pthread_mutex_unlock(&link_lock);
++        iap2_client_stop(client);
++    }
++    airplay_stop(ap);
++    return client ? 0 : 1;
++}
++
++int mmi_wlan_bss_session(int fd, const char *service, int handle,
++                         struct iap2_wireless_config network,
++                         struct cp_mfi *identity, const char *state_dir)
++{
++    struct cp_stream *stream = audi_stream_create(fd, service, handle);
++    if (!stream) return 1;
++    int result = mmi_wlan_session(stream, network, identity, state_dir);
++    audi_stream_destroy(stream);
++    return result;
++}
++#else
++#include "display.h"
++int main(int argc, char **argv)
++{
++    struct usb_iphone usb;
++    struct airplay_config ac = {0};
++    struct iap2_wired_config wc = {0};
++    static const struct airplay_callbacks cb = {.video_config=config, .video_frame=frame,
++        .audio_open=audio_open, .audio_packet=pcm, .command=command, .mic_open=mic_open, .mic_close=mic_close};
++    static const struct iap2_callbacks icb = {.on_stage=wired_stage, .on_closed=closed};
++    struct airplay_server *ap;
++    struct iap2_client *iap;
++    char serial[32] = "MMI";
++    const char *id;
++    if (argc != 4) return 2;
++    umask(077);
++#ifdef MMI_LOOPBACK_TEST
++    ac.listen_address = "::1";
++#endif
++    ac.name = "MMI"; ac.model = "MMI 3G Plus"; ac.manufacturer = "Audi";
++    ac.storage_dir = argv[2]; ac.knob_primary = true;
++    ac.max_fps = 5;
++    ac.microphone = !strcmp(argv[3], "mic");
++    ac.entertainment_sample_rate = 48000;
++#ifdef __QNX__
++    /* Avoid per-frame timing and benchmark output on the RAM filesystem. */
++    cp_log_threshold = CP_LOG_WARN;
++#endif
++    milestone("Receiver started");
++    wired_display(&ac);
++    ac.mfi = cp_mfi_local_load(argv[1]);
++    if (!ac.mfi) { milestone("Identity load failed"); return 1; }
++    ap = airplay_start(&ac, &cb, NULL);
++    if (!ap) { milestone("AirPlay listener failed"); cp_mfi_local_free(ac.mfi); return 1; }
++    milestone("Waiting for USB");
++    if (usb_iphone_open(NULL, argv[2], 120000, &usb)) {
++        milestone("USB session failed");
++        airplay_stop(ap);
++        cp_mfi_local_free(ac.mfi);
++        return 1;
++    }
++    milestone("USB session open");
++    wc.name = ac.name; wc.model = ac.model; wc.manufacturer = ac.manufacturer;
++    wc.device_id = airplay_device_id(ap);
++    for (id = wc.device_id; *id && strlen(serial)<sizeof serial-1; ++id)
++        if (*id != ':') strncat(serial,id,1);
++    wc.serial = serial; wc.firmware_version = "1.0"; wc.hardware_version = "1.0";
++    wc.usb_interface = 3; wc.ip_addresses[0] = usb.address; wc.ip_address_count = 1;
++    wc.airplay_port = airplay_port(ap); wc.public_key_hex = airplay_public_key_hex(ap);
++    wc.source_version = airplay_source_version(ap);
++    iap = iap2_wired_start(usb.carkit,&wc,ac.mfi,&icb,NULL);
++    if (!iap) {
++        milestone("Wired iAP2 start failed");
++        usb_iphone_close(&usb);
++        airplay_stop(ap);
++        cp_mfi_local_free(ac.mfi);
++        return 1;
++    }
++    milestone("iAP2 client started");
++    run_controls(ap);
++    iap2_client_stop(iap);
++    usb_iphone_close(&usb);
++    airplay_stop(ap);
++    cp_mfi_local_free(ac.mfi);
++    return 0;
++}
++
++#endif
+diff --git a/cpl/mmi/test_source.c b/cpl/mmi/test_source.c
+new file mode 100644
+index 0000000..77cbb13
+--- /dev/null
++++ b/cpl/mmi/test_source.c
+@@ -0,0 +1,37 @@
++/* SPDX-License-Identifier: GPL-3.0-only
++ * USB-free fixture. Link with section GC so no phone stack is required. */
++#define main receiver_main
++#include "receiver.c"
++#undef main
++#include <assert.h>
++
++int airplay_mic_send(struct airplay_server *ap, const uint8_t *p, size_t len, int samples)
++{
++    assert(len == 768 && samples == 384 && p[0] == 2 && p[1] == 1 && p[4] == 2);
++    return 0;
++}
++int main(void)
++{
++    /* x264 Baseline test pattern, 800x480 at 30 Hz. */
++    const uint8_t avcc[] = {1,66,192,31,255,225,0,24,
++        103,66,192,31,218,3,32,246,192,68,0,0,3,0,4,0,0,3,0,240,60,96,202,128,
++        1,0,5,104,206,15,44,128};
++    const uint8_t raw[] = {0,3,0,3,0,6,0,6,0,9,0,9};
++    uint8_t tmp[512], mic[256] = {1,2};
++    struct airplay_audio_format fmt = {.codec=AIRPLAY_AUDIO_LPCM,.sample_rate=48000,.channels=2};
++    size_t i;
++    char key[16];
++    for (i=0;i<sizeof avcc;i++) assert(!parameter_sets(tmp,avcc,i));
++    config(NULL,110,AIRPLAY_VIDEO_H264,avcc,sizeof avcc);
++    assert(fgets(key,sizeof key,stdin) && !strcmp(key,"left\n"));
++    audio_open(NULL,102,&fmt);
++    pcm(NULL,102,raw,4,0,0);
++    pcm(NULL,102,raw+4,8,0,1);
++    fmt.channels=1;
++    mic_open(NULL,&fmt);
++    microphone(NULL,mic);
++    mic_close(NULL);
++    command(NULL,"requestUI",NULL);
++    packet('E',NULL,0);
++    return 0;
++}
+diff --git a/cpl/mmi/tests/airplay_fixture.py b/cpl/mmi/tests/airplay_fixture.py
+new file mode 100644
+index 0000000..6c01a79
+--- /dev/null
++++ b/cpl/mmi/tests/airplay_fixture.py
+@@ -0,0 +1,84 @@
++"""Interoperability checks for a returning test controller, using temporary keys."""
++
++import struct
++
++from cryptography.hazmat.primitives import hashes
++from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
++from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
++from cryptography.hazmat.primitives.kdf.hkdf import HKDF
++
++
++def cipher(shared, salt, info):
++    key = HKDF(algorithm=hashes.SHA512(), length=32, salt=salt, info=info).derive(
++        shared
++    )
++    return ChaCha20Poly1305(key)
++
++
++def tlv(tag, data):
++    return bytes([tag, len(data)]) + data
++
++
++def fields(data):
++    result = {}
++    while data:
++        tag, size = data[:2]
++        assert len(data) >= size + 2 and tag not in result
++        result[tag] = data[2 : 2 + size]
++        data = data[2 + size :]
++    return result
++
++
++def verify(exchange, identity, receiver_public, name=b"simulator"):
++    ephemeral = x25519.X25519PrivateKey.generate()
++    pub = ephemeral.public_key().public_bytes_raw()
++    reply = fields(exchange("POST", "/pair-verify", tlv(6, b"\x01") + tlv(3, pub)))
++    assert reply[6] == b"\x02"
++    peer = reply[3]
++    shared = ephemeral.exchange(x25519.X25519PublicKey.from_public_bytes(peer))
++    session = cipher(shared, b"Pair-Verify-Encrypt-Salt", b"Pair-Verify-Encrypt-Info")
++    signed = fields(session.decrypt(bytes(4) + b"PV-Msg02", reply[5], None))
++    receiver = ed25519.Ed25519PublicKey.from_public_bytes(receiver_public)
++    receiver.verify(signed[10], peer + signed[1] + pub)
++    sub = tlv(1, name) + tlv(10, identity.sign(pub + name + peer))
++    data = session.encrypt(bytes(4) + b"PV-Msg03", sub, None)
++    result = fields(exchange("POST", "/pair-verify", tlv(6, b"\x03") + tlv(5, data)))
++    assert result == {6: b"\x04"}
++    return shared
++
++
++class Control:
++    def __init__(self, shared):
++        self.tx = cipher(shared, b"Control-Salt", b"Control-Write-Encryption-Key")
++        self.rx = cipher(shared, b"Control-Salt", b"Control-Read-Encryption-Key")
++        self.sent = self.received = 0
++
++    def encode(self, request):
++        assert len(request) <= 1024
++        size = struct.pack("<H", len(request))
++        nonce = struct.pack("<IQ", 0, self.sent)
++        self.sent += 1
++        return size + self.tx.encrypt(nonce, request, size)
++
++    def decode(self, reader):
++        size = reader.read(2)
++        (n,) = struct.unpack("<H", size)
++        nonce = struct.pack("<IQ", 0, self.received)
++        self.received += 1
++        return self.rx.decrypt(nonce, reader.read(n + 16), size)
++
++
++def screen_packets(shared):
++    # Same 800x480 baseline parameter sets as test_source.c.
++    sps = bytes.fromhex("6742c01fda0320f6c044000003000400000300f03c60ca80")
++    pps = bytes.fromhex("68ce0f2c80")
++    avcc = bytes.fromhex("0142c01fffe10018") + sps + b"\x01\x00\x05" + pps
++    header = struct.pack("<IB123x", len(avcc), 1)
++    start = b"\0\0\0\1"
++    yield header + avcc, start + sps + start + pps
++    # A synthetic access unit tests framing and decryption, not image decoding.
++    nal = b"\x65fixture"
++    data = struct.pack(">I", len(nal)) + nal
++    header = struct.pack("<IB123x", len(data) + 16, 0)
++    video = cipher(shared, b"DataStream-Salt42", b"DataStream-Output-Encryption-Key")
++    yield header + video.encrypt(bytes(12), data, header), start + nal
+diff --git a/cpl/mmi/tests/build_host.sh b/cpl/mmi/tests/build_host.sh
+new file mode 100644
+index 0000000..0c58189
+--- /dev/null
++++ b/cpl/mmi/tests/build_host.sh
+@@ -0,0 +1,22 @@
++#!/bin/sh
++# Linux-only test target. Do not link the simulated transport into QNX builds.
++set -eu
++cd "$(dirname "$0")/../.."
++mb=${MBEDTLS_DIR:-../aa/third_party/mbedtls}
++mono=third_party/monocypher/src
++set --
++for f in src/airplay/*.c; do
++    case "$f" in */ap_mirror.c|*/ap_fairplay.c|*/ap_net_lwip.c) continue;; esac
++    set -- "$@" "$f"
++done
++if [ "${MMI_NATIVE_SOCKETS:-0}" = 1 ]; then
++    set -- "$@" -DMMI_NATIVE_SOCKETS -DMMI_LOOPBACK_TEST src/airplay/ap_net_lwip.c
++fi
++if [ "${AMI_SIM:-0}" = 1 ]; then
++    set -- "$@" -DMMI_AMI_SIM src/mfi/mfi_local.c
++fi
++gcc -O1 -g -DMMI_AMI -pthread -Isrc -Isrc/common -Isrc/cic -I"$mb/include" -I"$mb/library" \
++    -I"$mono" -I"$mono/optional" "$@" src/iap2/*.c src/common/*.c src/cic/usb_iphone_qnx.c \
++    src/wired/iphone_wired.c src/wired/lockdown.c src/wired/plist_xml.c src/wired/tls_stream.c \
++    "$mb"/library/*.c "$mono"/monocypher.c "$mono"/optional/monocypher-ed25519.c \
++    mmi/receiver.c mmi/tests/host.c -lm -o "$SIM"
+diff --git a/cpl/mmi/tests/host.c b/cpl/mmi/tests/host.c
+new file mode 100644
+index 0000000..4f99da6
+--- /dev/null
++++ b/cpl/mmi/tests/host.c
+@@ -0,0 +1,237 @@
++/* SPDX-License-Identifier: GPL-3.0-only
++ * Local sockets replace the hardware. This file is only linked by build_host.sh. */
++#ifdef __QNXNTO__
++#error Test transport must not be used on a head unit
++#endif
++#include "airplay/ap_net.h"
++#include "cp_mfi.h"
++#include "net/cp_net.h"
++#include "usb_qnx.h"
++#include "wired/usbmux.h"
++#include <arpa/inet.h>
++#include <assert.h>
++#include <poll.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++enum {
++    USB_DESC_CONFIGURATION = 2,
++    USB_DESC_INTERFACE = 4,
++    USB_DESC_ENDPOINT = 5,
++    USB_CLASS_COMM = 2,
++    USB_ENDPOINT_IN = 128,
++    USB_ATTRIB_BULK = 2,
++    USB_ATTRIB_INTERRUPT = 3
++};
++#include "usb_descriptors.h"
++
++static int scenario(const char *s) { return !strcmp(getenv("SCENARIO"), s); }
++static void release_usb(struct cp_usb *u) { fprintf(stderr, "USB released\n"); }
++static void release_ncm(struct cp_usb_ncm *n) { fprintf(stderr, "NCM released\n"); }
++static struct cp_usb usb = {.free = release_usb};
++static struct cp_usb_ncm ncm = {.free = release_ncm};
++
++struct cp_usb *cp_usb_qnx_open(int64_t deadline, int (*cancel)(void), struct cp_usb_ncm **out)
++{
++    static const uint8_t descriptors[] = {
++        9, 2, 78, 0, 3, 4, 0, 128, 50, 9, 4, 1, 0,  2, 255, 254, 2,  0, 7, 5, 129, 2, 0, 2, 0, 7,
++        5, 2, 2,  0, 2, 0, 9, 4,   3,  0, 0, 2, 13, 0, 0,   5,   36, 6, 3, 4, 9,   4, 4, 0, 0, 10,
++        0, 0, 0,  9, 4, 4, 1, 2,   10, 0, 0, 0, 7,  5, 131, 2,   0,  2, 0, 7, 5,   4, 2, 0, 2, 0};
++    struct cfg_info cfg;
++    for (size_t i = 0; i < sizeof descriptors; ++i) {
++        parse_config(descriptors, i, &cfg);
++        assert(!has_ncm(&cfg));
++    }
++    parse_config(descriptors, scenario("mux-only") ? 32 : sizeof descriptors, &cfg);
++    assert(has_mux(&cfg) && cfg.mux_if == 1 && cfg.value == 4 && cfg.mux_in.mps == 512);
++    if (has_ncm(&cfg)) {
++        assert(cfg.ncm_comm == 3 && cfg.ncm_data == 4 && cfg.ncm_alt == 1);
++        assert(cfg.ncm_in.addr == 131 && cfg.ncm_out.addr == 4);
++        *out = &ncm;
++    }
++    return &usb;
++}
++
++struct cp_net {
++    int dummy;
++};
++static struct cp_net net;
++struct cp_net *cp_net_start(struct cp_usb_ncm *n, char *addr, size_t size)
++{
++    assert(n == &ncm);
++    snprintf(addr, size, "::1");
++    return scenario("network-down") ? NULL : &net;
++}
++const char *cp_net_mac(const struct cp_net *n) { return NULL; }
++void cp_net_stop(struct cp_net *n) { assert(n == &net); }
++
++#ifndef MMI_AMI_SIM
++/* Synthetic identity for checking callback routing only. */
++static int sign_test(struct cp_mfi *m, const uint8_t *d, uint8_t *s)
++{
++    for (int i = 0; i < 32; i++)
++        assert(d[i] == i);
++    if (scenario("sign-failure"))
++        return -1;
++    memset(s, 0x55, 64);
++    return 0;
++}
++struct cp_mfi *cp_mfi_local_load(const char *path)
++{
++    static struct cp_mfi m = {(const uint8_t *)"fixture", 7, 3, sign_test};
++    assert(!strcmp(path, "fixture"));
++    return &m;
++}
++void cp_mfi_local_free(struct cp_mfi *m) {}
++#endif
++
++static int ready(int fd, int ms)
++{
++    struct pollfd p = {fd, POLLIN, 0};
++    return poll(&p, 1, ms);
++}
++#ifndef MMI_NATIVE_SOCKETS
++int ap_net_send_all(int fd, const void *data, size_t n)
++{
++    const uint8_t *p = data;
++    while (n) {
++        ssize_t r = send(fd, p, n, MSG_NOSIGNAL);
++        if (r <= 0)
++            return -1;
++        p += r;
++        n -= r;
++    }
++    return 0;
++}
++int ap_net_recv(int fd, void *buf, size_t n, int ms)
++{
++    if (!ready(fd, ms))
++        return 0;
++    int r = recv(fd, buf, n, 0);
++    return r > 0 ? r : -1;
++}
++#endif
++struct endpoint {
++    struct cp_stream stream;
++    int fd;
++};
++struct usbmux {
++    struct endpoint ld, kit;
++};
++static struct usbmux mux;
++static int endpoint_fd(struct cp_stream *s) { return ((struct endpoint *)s)->fd; }
++static int read_stream(struct cp_stream *s, uint8_t *b, size_t n, int ms)
++{
++    return ap_net_recv(endpoint_fd(s), b, n, ms);
++}
++static int write_stream(struct cp_stream *s, const uint8_t *b, size_t n)
++{
++    return ap_net_send_all(endpoint_fd(s), b, n);
++}
++static void close_stream(struct cp_stream *s) { shutdown(endpoint_fd(s), SHUT_RDWR); }
++struct usbmux *usbmux_start(struct cp_usb *u, int ms)
++{
++    assert(u == &usb);
++    mux.ld.fd = mux.kit.fd = -1;
++    return &mux;
++}
++int usbmux_alive(const struct usbmux *m) { return 1; }
++int usbmux_wait_readable(struct cp_stream *s, int ms) { return ready(endpoint_fd(s), ms); }
++struct cp_stream *usbmux_connect(struct usbmux *m, uint16_t port, int ms)
++{
++    assert(port == USBMUX_LOCKDOWN_PORT || port == 12345);
++    struct endpoint *e = port == 12345 ? &m->kit : &m->ld;
++    struct sockaddr_un addr = {.sun_family = AF_UNIX};
++    snprintf(addr.sun_path, sizeof addr.sun_path, "%u.sock", port);
++    if (e->fd >= 0)
++        close(e->fd);
++    e->fd = socket(AF_UNIX, SOCK_STREAM, 0);
++    assert(!connect(e->fd, (void *)&addr, sizeof addr));
++    e->stream = (struct cp_stream){read_stream, write_stream, close_stream};
++    return &e->stream;
++}
++void usbmux_stop(struct usbmux *m)
++{
++    if (m->ld.fd >= 0)
++        close(m->ld.fd);
++    if (m->kit.fd >= 0)
++        close(m->kit.fd);
++}
++
++#ifndef MMI_NATIVE_SOCKETS
++/* AirPlay sockets are restricted to IPv6 loopback and ephemeral ports. */
++static int local_socket(int type, int *port)
++{
++    struct sockaddr_in6 addr = {.sin6_family = AF_INET6, .sin6_addr = IN6ADDR_LOOPBACK_INIT};
++    socklen_t len = sizeof addr;
++    int fd = socket(AF_INET6, type, 0);
++    assert(fd >= 0 && !bind(fd, (void *)&addr, len));
++    assert(!getsockname(fd, (void *)&addr, &len));
++    *port = ntohs(addr.sin6_port);
++    return fd;
++}
++int ap_net_tcp_listen(const char *a, int port, int *bound)
++{
++    int fd = local_socket(SOCK_STREAM, bound);
++    assert(!listen(fd, 4));
++    return fd;
++}
++int ap_net_udp_open(const char *a, int *bound) { return local_socket(SOCK_DGRAM, bound); }
++int ap_net_accept(int fd, int ms, struct ap_addr *peer)
++{
++    if (!ready(fd, ms))
++        return AP_NET_ACCEPT_TIMEOUT;
++    struct sockaddr_in6 addr;
++    socklen_t n = sizeof addr;
++    int c = accept(fd, (void *)&addr, &n);
++    if (c >= 0 && peer) {
++        memcpy(peer->storage, &addr, n);
++        peer->len = n;
++    }
++    return c;
++}
++int ap_net_recvfrom(int fd, void *buf, size_t n, int ms, struct ap_addr *from)
++{
++    if (!ready(fd, ms))
++        return 0;
++    struct sockaddr_in6 addr;
++    socklen_t len = sizeof addr;
++    int r = recvfrom(fd, buf, n, 0, (void *)&addr, &len);
++    if (r > 0 && from) {
++        memcpy(from->storage, &addr, len);
++        from->len = len;
++    }
++    return r;
++}
++void ap_addr_set_port(struct ap_addr *addr, int port)
++{
++    struct sockaddr_in6 a;
++    memcpy(&a, addr->storage, sizeof a);
++    a.sin6_port = htons(port);
++    memcpy(addr->storage, &a, sizeof a);
++}
++int ap_net_sendto(int fd, const void *b, size_t n, const struct ap_addr *to)
++{
++    struct sockaddr_in6 a;
++    memcpy(&a, to->storage, sizeof a);
++    assert(IN6_IS_ADDR_LOOPBACK(&a.sin6_addr));
++    return sendto(fd, b, n, 0, (void *)&a, sizeof a) == (ssize_t)n ? 0 : -1;
++}
++int ap_net_tcp_connect(const uint8_t *a, int v, int p, int ms) { return -1; }
++void ap_net_shutdown(int fd)
++{
++    if (fd >= 0)
++        shutdown(fd, SHUT_RDWR);
++}
++void ap_net_close(int fd)
++{
++    if (fd >= 0)
++        close(fd);
++}
++void ap_net_tcp_tune(int fd) {}
++void ap_net_set_rcvbuf(int fd, int n) {}
++
++#endif
+diff --git a/cpl/mmi/tests/phone.py b/cpl/mmi/tests/phone.py
+new file mode 100644
+index 0000000..b129e43
+--- /dev/null
++++ b/cpl/mmi/tests/phone.py
+@@ -0,0 +1,466 @@
++"""Simulated wired phone. All state is temporary, all sockets local."""
++
++import contextlib
++import io
++import os
++import pathlib
++import plistlib
++import select
++import socket
++import ssl
++import struct
++import subprocess
++import sys
++import tempfile
++
++from airplay_fixture import Control, screen_packets, verify
++from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
++
++TIMEOUT = 8
++MARKER = bytes.fromhex("ff550200ee10")
++
++
++def read(s, n):
++    data = bytearray()
++    while len(data) < n:
++        part = s.recv(n - len(data))
++        if not part:
++            raise EOFError(f"short read {len(data)}/{n}")
++        data.extend(part)
++    return bytes(data)
++
++
++def listen(port):
++    path = f"{port}.sock"
++    pathlib.Path(path).unlink(missing_ok=True)
++    s = socket.socket(socket.AF_UNIX)
++    s.settimeout(TIMEOUT)
++    s.bind(path)
++    s.listen()
++    return s
++
++
++def accept(listener):
++    conn, _ = listener.accept()
++    conn.settimeout(TIMEOUT)
++    return conn
++
++
++def request(s, name, **reply):
++    (size,) = struct.unpack(">I", read(s, 4))
++    assert 0 < size < 100000
++    obj = plistlib.loads(read(s, size))
++    assert obj["Request"] == name and obj["Label"]
++    data = plistlib.dumps(dict(Request=name, **reply))
++    s.sendall(struct.pack(">I", len(data)) + data)
++    return obj
++
++
++def lockdown(stack, listener, mode, public, tls, state=pathlib.Path("."), phone="sim"):
++    def connect():
++        s = stack.enter_context(accept(listener))
++        request(s, "QueryType", Type="com.apple.mobile.lockdown")
++        return s
++
++    s = connect()
++    for key, value in [
++        ("UniqueDeviceID", phone),
++        ("DeviceName", "Test"),
++        ("ProductVersion", "1"),
++    ]:
++        assert request(s, "GetValue", Value=value)["Key"] == key
++    if mode == "repair":
++        request(s, "StartSession", Error="InvalidHostID")
++        s = connect()
++    if mode in ("first", "denied", "repair"):
++        assert request(s, "GetValue", Value=public)["Key"] == "DevicePublicKey"
++        if mode == "first":
++            for error in ("PasswordProtected", "PairingDialogResponsePending", "ConnectionFailed"):
++                request(s, "Pair", Error=error)
++                s = connect()
++        if mode == "denied":
++            request(s, "Pair", Error="UserDeniedPairing")
++            return
++        pair = request(s, "Pair", EscrowBag=b"test")["PairRecord"]
++        assert set(pair) == {
++            "HostID",
++            "SystemBUID",
++            "DeviceCertificate",
++            "RootCertificate",
++            "HostCertificate",
++        }
++    if mode == "first":
++        request(s, "StartSession", Error="ConnectionFailed")
++        s = connect()
++    session = request(s, "StartSession", SessionID="unit", EnableSessionSSL=True)
++    saved = plistlib.loads((state / "lockdown" / (phone + ".plist")).read_bytes())
++    for key in ("HostID", "SystemBUID"):
++        assert session[key] == saved[key]
++    assert saved["EscrowBag"] == b"test"
++    s = stack.enter_context(tls.wrap_socket(s, server_side=True))
++    start = request(s, "StartService", Port=12345, EnableServiceSSL=True)
++    assert start["Service"] == "com.apple.carkit.service"
++
++
++def checked(data):
++    return data + bytes([-sum(data) & 255])
++
++
++def params(data):
++    result = {}
++    while data:
++        n, key = struct.unpack(">HH", data[:4])
++        assert 4 <= n <= len(data)
++        result[key] = data[4:n]
++        data = data[n:]
++    return result
++
++
++class IAP:
++    def __init__(self, s):
++        self.s = s
++        self.seq = 20
++        assert read(s, 6) == MARKER
++        s.sendall(MARKER)
++        flags, session, syn = self.packet()
++        assert flags == 128 and session == 0 and syn[0] == 1
++        self.send(192, 0, syn)
++        assert self.packet() == (64, 0, b"")
++
++    def packet(self):
++        h = read(self.s, 9)
++        assert h[:2] == b"\xffZ" and sum(h) % 256 == 0
++        self.ack = h[5]
++        size = int.from_bytes(h[2:4], "big")
++        assert size >= 9
++        payload = read(self.s, size - 9)
++        assert sum(payload) % 256 == 0
++        return h[4], h[7], payload[:-1]
++
++    def send(self, flags, session, data):
++        hdr = struct.pack(
++            ">2sHBBBB", b"\xffZ", 10 + len(data), flags, self.seq, self.ack, session
++        )
++        self.s.sendall(checked(hdr) + checked(data))
++
++    def message(self, mid, body=b""):
++        self.seq = (self.seq + 1) % 256
++        self.send(64, 10, struct.pack(">2sHH", b"@@", 6 + len(body), mid) + body)
++
++    def receive(self, expected):
++        while True:
++            flags, session, p = self.packet()
++            assert flags == 64
++            if p:
++                break
++        assert session == 10 and p[:2] == b"@@"
++        length, mid = struct.unpack(">HH", p[2:6])
++        assert (length, mid) == (len(p), expected), (hex(mid), hex(expected))
++        return p[6:]
++
++    def negotiate(self, mode, cert=b"fixture", verify_signature=None):
++        self.message(0x1D00)
++        identity = self.receive(0x1D01)
++        assert b"MMI 3G Plus" in identity and b"Audi" in identity
++        if mode == "reject":
++            self.message(0x1D03)
++            return
++        self.message(0x1D02)
++        self.message(0xAA00)
++        assert params(self.receive(0xAA01))[0] == cert
++        self.message(0xAA02, struct.pack(">HH", 36, 0) + bytes(range(32)))
++        if mode == "sign-failure":
++            return
++        signature = params(self.receive(0xAA03))[0]
++        if verify_signature is None:
++            assert signature == b"U" * 64
++        else:
++            verify_signature(signature, bytes(range(32)))
++        self.message(0xAA05)
++        for msg in (0xAE03, 0x5000, 0x5200, 0xAE00, 0x4157, 0x4154):
++            self.receive(msg)
++        self.message(0x4300, bytes.fromhex("000900000005000001"))
++        config = params(self.receive(0x4301))
++        assert params(config[0])[0] == b"::1\0" and 1 not in config
++        return (
++            int.from_bytes(config[2], "big"),
++            config[3].rstrip(b"\0").decode(),
++            bytes.fromhex(config[4].rstrip(b"\0").decode()),
++        )
++
++
++def airplay(stack, p, identity, mode, port, device, public, host="::1", render=None, expected_mm=(152, 91), peer=b"simulator"):
++    s = stack.enter_context(socket.create_connection((host, port), TIMEOUT))
++    reader = stack.enter_context(s.makefile("rb"))
++    seq = 0
++    control = None
++
++    def exchange(method, path="/", body=b"", status=200):
++        nonlocal seq
++        seq += 1
++        header = (
++            f"{method} {path} RTSP/1.0\r\nCSeq: {seq}\r\n"
++            f"Content-Length: {len(body)}\r\n\r\n"
++        ).encode()
++        wire = header + body
++        if control:
++            wire = control.encode(wire)
++        s.sendall(wire[:5])
++        s.sendall(wire[5:])
++        stream = io.BytesIO(control.decode(reader)) if control else reader
++        response = stream.readline()
++        assert int(response.split()[1]) == status, response
++        headers = {}
++        while True:
++            line = stream.readline()
++            assert line
++            if line == b"\r\n":
++                break
++            key, value = line.split(b":", 1)
++            headers[key.lower()] = value.strip()
++        assert int(headers[b"cseq"]) == seq
++        size = int(headers.get(b"content-length", 0))
++        data = stream.read(size)
++        while control and len(data) < size:
++            data += control.decode(reader)
++        assert len(data) == size
++        return data
++
++    shared = verify(exchange, identity, public, peer)
++    control = Control(shared)
++    info = plistlib.loads(exchange("GET", "/info"))
++    assert info["deviceID"] == device and info["model"] == "MMI 3G Plus"
++    (display,) = info["displays"]
++    assert display["maxFPS"] == 5
++    assert (display["widthPixels"], display["heightPixels"]) == (800, 480)
++    assert (display["widthPhysical"], display["heightPhysical"]) == expected_mm
++    (view,) = display["viewAreas"]
++    for area in (view, view["safeArea"]):
++        assert (area["widthPixels"], area["heightPixels"]) == (800, 480)
++    if render is None:
++        exchange("SETUP", body=b"invalid", status=400)
++    setup = plistlib.dumps({"timingPort": 0}, fmt=plistlib.FMT_BINARY)
++    reply = plistlib.loads(exchange("SETUP", body=setup))
++    assert reply["timingPort"] and "iAPChannel" in reply["enabledFeatures"]
++    stack.enter_context(socket.create_connection((host, reply["eventPort"]), TIMEOUT))
++    streams = plistlib.dumps(
++        {"streams": [{"type": 110, "streamConnectionID": 42}]}, fmt=plistlib.FMT_BINARY
++    )
++    (video,) = plistlib.loads(exchange("SETUP", body=streams))["streams"]
++    assert video["type"] == 110
++    screen = stack.enter_context(
++        socket.create_connection((host, video["dataPort"]), TIMEOUT)
++    )
++    exchange("RECORD")
++    if render is not None:
++        render(screen, shared)
++    else:
++        for wire, expected in screen_packets(shared):
++            screen.sendall(wire)
++            assert select.select([p.stdout], [], [], TIMEOUT)[0], "no picture from receiver"
++            assert p.stdout.read(4) == b"V" + len(expected).to_bytes(3, "big")
++            assert p.stdout.read(len(expected)) == expected
++    if mode != "active-unplug":
++        exchange("TEARDOWN")
++
++
++def run(exe, mode, public, tls, identity, phone="sim"):
++    peer = b"simulator" if phone == "sim" else phone.encode()
++    with contextlib.ExitStack() as stack:
++        ld = stack.enter_context(listen(62078))
++        kit = stack.enter_context(listen(12345))
++        log = stack.enter_context(tempfile.TemporaryFile())
++        events = pathlib.Path("ami-events")
++        events.unlink(missing_ok=True)
++        config = pathlib.Path("display.conf")
++        config.unlink(missing_ok=True)
++        if mode == "repair":
++            config.write_bytes(b"diagonal=8.0\r\n")
++        elif mode == "first":
++            config.write_bytes(b"mm=162x95\r\n")
++        elif mode == "active-unplug":
++            config.write_bytes(b"mm=162x95extra\n")
++        elif mode == "reconnect":
++            config.write_bytes(b"diagonal=0.0\n")
++
++        p = stack.enter_context(
++            subprocess.Popen(
++                [exe, "fixture", ".", "mic"],
++                stdin=subprocess.PIPE,
++                stdout=subprocess.PIPE,
++                stderr=log,
++                env=dict(os.environ, SCENARIO=mode, MMI_AMI_VIEW="1", MMI_CP_DISPLAY=str(config), MMI_CP_TRACE=str(events)),
++            )
++        )
++        try:
++            if mode != "mux-only":
++                lockdown(stack, ld, mode, public, tls, phone=phone)
++            if mode not in ("mux-only", "denied"):
++                s = stack.enter_context(tls.wrap_socket(accept(kit), server_side=True))
++            if mode in ("denied", "mux-only", "network-down"):
++                assert p.wait(TIMEOUT) == 1
++                if mode == "denied":
++                    assert not pathlib.Path(f"lockdown/{phone}.plist").exists()
++            else:
++                if mode == "unplug":
++                    assert read(s, 6) == MARKER
++                else:
++                    endpoint = IAP(s).negotiate(mode)
++                    if endpoint:
++                        expected = {"repair": (174, 105), "first": (162, 95)}.get(mode, (152, 91))
++                        airplay(stack, p, identity, mode, *endpoint, expected_mm=expected, peer=peer)
++                if mode not in ("reject", "sign-failure"):
++                    s.close()
++                assert select.select([p.stdout], [], [], TIMEOUT)[0], (
++                    "no disconnect notification"
++                )
++                assert p.stdout.read(4) == b"E\0\0\0"
++                p.stdin.write(b"quit\n")
++                p.stdin.flush()
++                assert p.wait(TIMEOUT) == 0
++            phases = events.read_text().splitlines()
++            assert "Waiting for USB" in phases
++            if mode != "mux-only":
++                assert "USB mux and NCM open" in phases, phases
++                if mode=="first":
++                    assert "USB unlock required" in phases and "USB trust pending" in phases
++                    assert "USB trust accepted" in phases
++                    assert "USB trust reconnect" in phases and "USB session reconnect" in phases
++                if mode=="repair":
++                    assert "USB cached pairing rejected" in phases and "USB trust accepted" in phases
++                if mode=="reconnect":
++                    assert "USB cached pairing loaded" in phases and "USB trust requested" not in phases
++                if mode=="denied":
++                    assert "USB trust declined" in phases
++                elif mode=="network-down":
++                    assert "NCM network failed" in phases
++                else:
++                    assert "Carkit service open" in phases and "USB session open" in phases
++            log.seek(0)
++            trace = log.read()
++            assert trace.count(b"USB released") == 1
++            assert trace.count(b"NCM released") == int(mode != "mux-only")
++        except BaseException:
++            p.kill()
++            log.seek(0)
++            print(log.read().decode(errors="replace")[-3000:], file=sys.stderr)
++            raise
++    print("PASS", mode, flush=True)
++
++
++def main():
++    if not __debug__:
++        raise RuntimeError("Run these tests with Python assertions enabled")
++    exe = str(pathlib.Path(sys.argv[1]).resolve())
++    with tempfile.TemporaryDirectory() as work, contextlib.chdir(work):
++        subprocess.run(
++            [
++                "openssl",
++                "req",
++                "-x509",
++                "-newkey",
++                "rsa:2048",
++                "-nodes",
++                "-days",
++                "1",
++                "-subj",
++                "/CN=localhost",
++                "-keyout",
++                "test.key",
++                "-out",
++                "test.crt",
++            ],
++            check=True,
++            stderr=subprocess.PIPE,
++        )
++        public = subprocess.check_output(
++            ["openssl", "pkey", "-in", "test.key", "-pubout"]
++        )
++        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
++        tls.load_cert_chain("test.crt", "test.key")
++        identity = Ed25519PrivateKey.generate()
++        controller = identity.public_key().public_bytes_raw().hex()
++        pathlib.Path("airplay-pairings").write_text(controller + " simulator\n")
++        for mode in [
++            "mux-only",
++            "denied",
++            "first",
++            "repair",
++            "network-down",
++            "reject",
++            "sign-failure",
++        ]:
++            run(exe, mode, public, tls, identity)
++        # A fresh receiver process for each switch, sharing only saved files.
++        first = pathlib.Path("lockdown/sim.plist")
++        second = pathlib.Path("lockdown/other.plist")
++        prior = first.read_bytes()
++        accessory = pathlib.Path("airplay-identity").read_bytes()
++        other = Ed25519PrivateKey.generate()
++        with pathlib.Path("airplay-pairings").open("a") as f:
++            f.write(other.public_key().public_bytes_raw().hex() + " other\n")
++        run(exe, "first", public, tls, other, "other")
++        assert first.read_bytes() == prior and second.read_bytes() != prior
++        other_saved = second.read_bytes()
++        run(exe, "reconnect", public, tls, identity)
++        run(exe, "reconnect", public, tls, other, "other")
++        run(exe, "repair", public, tls, identity)
++        assert second.read_bytes() == other_saved and first.read_bytes() != prior
++        run(exe, "reconnect", public, tls, other, "other")
++        assert pathlib.Path("airplay-identity").read_bytes() == accessory
++        print("PASS independent phone profiles, process restarts and single-phone repair")
++        for cycle in range(10):
++            run(
++                exe,
++                "unplug" if cycle % 2 == 0 else "active-unplug",
++                public,
++                tls,
++                identity,
++            )
++            run(exe, "reconnect", public, tls, identity)
++
++
++        order = pathlib.Path("lockdown/phones")
++        peers = pathlib.Path("airplay-pairings")
++        third = Ed25519PrivateKey.generate()
++        fourth = Ed25519PrivateKey.generate()
++
++        def add(key, name):
++            with peers.open("a") as f:
++                f.write(key.public_key().public_bytes_raw().hex() + " " +
++                        ("simulator" if name == "sim" else name) + "\n")
++            run(exe, "first", public, tls, key, name)
++
++        def records():
++            return {p.stem: p.read_bytes() for p in order.parent.glob("*.plist")}
++
++        add(third, "third")
++        run(exe, "reconnect", public, tls, identity)
++        saved = records()
++        assert order.read_text().splitlines() == ["sim", "other", "third"]
++        run(exe, "denied", public, tls, fourth, "fourth")
++        assert records() == saved
++        add(fourth, "fourth")
++        expected = ["other", "third", "fourth"]
++        assert order.read_text().splitlines() == expected
++        assert set(records()) == set(expected)
++        assert [line.split()[1] for line in peers.read_text().splitlines()] == expected
++        assert second.read_bytes() == other_saved
++        run(exe, "reconnect", public, tls, other, "other")
++        add(identity, "sim")
++        assert order.read_text().splitlines() == ["third", "fourth", "sim"]
++        assert not second.exists() and first.exists()
++        assert pathlib.Path("airplay-identity").read_bytes() == accessory
++        # Simulate upgrading from an unlimited store with four phones.
++        order.unlink()
++        second.write_bytes(other_saved)
++        for t, name in enumerate(["other", "third", "fourth", "sim"], 1):
++            os.utime(order.parent / (name + ".plist"), (t, t))
++        run(exe, "reconnect", public, tls, identity)
++        assert order.read_text().splitlines() == ["third", "fourth", "sim"]
++        assert not second.exists()
++        print("PASS three-phone FIFO, denied Trust, returning phone and legacy upgrade")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/cpl/src/cic/usb_descriptors.h b/cpl/src/cic/usb_descriptors.h
+new file mode 100644
+index 0000000..3625064
+--- /dev/null
++++ b/cpl/src/cic/usb_descriptors.h
+@@ -0,0 +1,126 @@
++/* Shared by the QNX driver and host descriptor tests. */
++#ifndef CP_USB_DESCRIPTORS_H
++#define CP_USB_DESCRIPTORS_H
++struct ep {
++    uint8_t addr;
++    uint16_t mps;
++};
++
++/* What one configuration offers. */
++struct cfg_info {
++    int value;                    /* bConfigurationValue */
++    int interfaces;               /* interface descriptors seen */
++    int mux_if;
++    struct ep mux_in, mux_out;
++    int ncm_comm, ncm_data, ncm_alt;
++    struct ep ncm_in, ncm_out;
++    struct ep ncm_notify;         /* the communication interface's interrupt IN */
++    int mac_index;                /* iMACAddress */
++    uint16_t max_segment;         /* wMaxSegmentSize */
++};
++
++static int has_mux(const struct cfg_info *f)
++{
++    return f->mux_if >= 0 && f->mux_in.addr && f->mux_out.addr;
++}
++
++static int has_ncm(const struct cfg_info *f)
++{
++    return f->ncm_comm >= 0 && f->ncm_alt >= 0 && f->ncm_in.addr && f->ncm_out.addr;
++}
++
++static void take_bulk(const uint8_t *d, struct ep *in, struct ep *out)
++{
++    struct ep e;
++    if ((d[3] & 3) != USB_ATTRIB_BULK)
++        return;
++    e.addr = d[2];
++    e.mps = (uint16_t)(d[4] | d[5] << 8);
++    if (e.addr & USB_ENDPOINT_IN) {
++        if (!in->addr)
++            *in = e;
++    } else if (!out->addr) {
++        *out = e;
++    }
++}
++
++/* Parses a configuration as it comes on the wire: the usbmux interface
++ * (FF/FE/02) and the first CDC NCM function (communication 02/0D, its Union
++ * and Ethernet Networking functional descriptors, and the data interface's
++ * first alternate setting with a bulk pair). */
++static void parse_config(const uint8_t *b, size_t len, struct cfg_info *f)
++{
++    enum { OTHER, MUX, COMM, DATA } kind = OTHER;
++    size_t i;
++    int cur_if = -1, cur_alt = -1, pass;
++    struct ep din, dout;
++    memset(f, 0, sizeof(*f));
++    f->mux_if = f->ncm_comm = f->ncm_data = f->ncm_alt = f->mac_index = -1;
++    for (pass = 0; pass < 2; pass++) {
++        memset(&din, 0, sizeof(din));
++        memset(&dout, 0, sizeof(dout));
++        kind = OTHER;
++        for (i = 0; i + 2 <= len; i += b[i]) {
++            const uint8_t *d = b + i;
++            uint8_t l = d[0], t = d[1];
++            if (l < 2 || i + l > len)
++                break;
++            if (t == USB_DESC_CONFIGURATION && l >= 9) {
++                f->value = d[5];
++            } else if (t == USB_DESC_INTERFACE && l >= 9) {
++                if (pass == 0)
++                    f->interfaces++;
++                if (pass == 1 && kind == DATA && din.addr && dout.addr && f->ncm_alt < 0) {
++                    f->ncm_alt = cur_alt;
++                    f->ncm_in = din;
++                    f->ncm_out = dout;
++                }
++                cur_if = d[2];
++                cur_alt = d[3];
++                memset(&din, 0, sizeof(din));
++                memset(&dout, 0, sizeof(dout));
++                kind = OTHER;
++                if (pass == 0 && d[5] == 0xff && d[6] == 0xfe && d[7] == 0x02 && cur_alt == 0 &&
++                    f->mux_if < 0) {
++                    f->mux_if = cur_if;
++                    kind = MUX;
++                } else if (pass == 0 && d[5] == USB_CLASS_COMM && d[6] == 0x0d && f->ncm_comm < 0) {
++                    f->ncm_comm = cur_if;
++                    kind = COMM;
++                } else if (pass == 1 && d[5] == 0x0a && cur_if == f->ncm_data) {
++                    kind = DATA;
++                }
++            } else if (t == USB_DESC_ENDPOINT && l >= 7) {
++                if (kind == MUX)
++                    take_bulk(d, &f->mux_in, &f->mux_out);
++                else if (kind == COMM && (d[3] & 3) == USB_ATTRIB_INTERRUPT &&
++                         (d[2] & USB_ENDPOINT_IN) && !f->ncm_notify.addr) {
++                    f->ncm_notify.addr = d[2];
++                    f->ncm_notify.mps = (uint16_t)(d[4] | d[5] << 8);
++                }
++                else if (kind == DATA)
++                    take_bulk(d, &din, &dout);
++            } else if (t == 0x24 && kind == COMM && l >= 3) {    /* CS_INTERFACE */
++                if (d[2] == 0x06 && l >= 5 && f->ncm_data < 0)  /* Union */
++                    f->ncm_data = d[4];
++                else if (d[2] == 0x0f && l >= 13) {              /* Ethernet Networking */
++                    f->mac_index = d[3];
++                    f->max_segment = (uint16_t)(d[8] | d[9] << 8);
++                }
++            }
++        }
++        if (pass == 1 && kind == DATA && din.addr && dout.addr && f->ncm_alt < 0) {
++            f->ncm_alt = cur_alt;
++            f->ncm_in = din;
++            f->ncm_out = dout;
++        }
++        if (pass == 0) {
++            if (f->ncm_comm < 0)
++                break;
++            if (f->ncm_data < 0)
++                f->ncm_data = f->ncm_comm + 1;
++        }
++    }
++}
++
++#endif
+diff --git a/cpl/src/cic/usb_iphone_qnx.c b/cpl/src/cic/usb_iphone_qnx.c
+index b3b62c0..0eba349 100644
+--- a/cpl/src/cic/usb_iphone_qnx.c
++++ b/cpl/src/cic/usb_iphone_qnx.c
+@@ -23,7 +23,12 @@
+ #include "wired/iphone_wired.h"
+
+ #define TAG "usb-iphone"
++#include "wired/ami_progress.h"
++#ifdef MMI_AMI
++#define LOCKDOWN_LABEL "Audi MMI"
++#else
+ #define LOCKDOWN_LABEL "bmw-cic"
++#endif
+ #define IFNAME "ncm-user"   /* no OS interface: the lwIP one inside libcicplay */
+ #define PAIRING_BUDGET_MS 180000   /* lockdown, pairing (keys + "Trust"), carkit */
+
+@@ -71,6 +76,7 @@ int usb_iphone_open(const char *udid, const char *state_dir, int timeout_ms, str
+         goto fail_usb;
+     }
+
++    ami_progress(36, "USB mux and NCM open");
+     memset(&wc, 0, sizeof(wc));
+     wc.state_dir = state_dir;
+     wc.label = LOCKDOWN_LABEL;
+@@ -88,7 +94,9 @@ int usb_iphone_open(const char *udid, const char *state_dir, int timeout_ms, str
+     if (udid && udid[0] && strcmp(udid, out->udid) != 0)
+         LOGW(TAG, "asked for another iPhone, using the first on USB");
+
++    ami_progress(38, "Carkit service open");
+     if (!(l->net = cp_net_start(l->ncm, out->address, sizeof(out->address)))) {
++        ami_progress(39, "NCM network failed");
+         iphone_wired_close(&l->phone);
+         goto fail_usb;
+     }
+diff --git a/cpl/src/cic/usb_qnx.c b/cpl/src/cic/usb_qnx.c
+index 68bcf2f..34102d4 100644
+--- a/cpl/src/cic/usb_qnx.c
++++ b/cpl/src/cic/usb_qnx.c
+@@ -34,6 +34,7 @@
+  * builds on a host.
+  */
+ #include "usb_qnx.h"
++#include "wired/ami_progress.h"
+
+ #include <errno.h>
+ #include <pthread.h>
+@@ -275,6 +276,10 @@ static int pick_phone(usbd_device_instance_t *out, const usbd_device_instance_t
+     int i, found = 0;
+     pthread_mutex_lock(&g_mx);
+     for (i = 0; i < g_ninst; i++) {
++#ifdef MMI_AMI
++        /* The AMI bus may also contain an iPod. Only select a phone. */
++        if (!IS_IPHONE(g_inst[i].ident.vendor, g_inst[i].ident.device)) continue;
++#endif
+         if (skip && same_dev(&g_inst[i], skip))
+             continue;
+         if (!found) {
+@@ -575,6 +580,10 @@ static int q_control(struct qdev *q, uint8_t request_type, uint8_t request, uint
+                       request_type & 0x7f, value, index, buf, len);
+     rc = usbd_io(urb, q->ctl, NULL, NULL, (_uint32)timeout_ms);
+     usbd_urb_status(urb, &st, &got);
++#ifdef MMI_AMI
++    LOGI(TAG, "control %02x/%02x value %u index %u length %u rc %d status 0x%08x bytes %u",
++         request_type, request, value, index, len, rc, (unsigned)st, (unsigned)got);
++#endif
+     if (rc == EOK && (st & USBD_URB_STATUS_MASK) == USBD_STATUS_CMP) {
+         if (got > len)
+             got = len;
+@@ -781,7 +790,7 @@ static int xfer_cancel(struct xfer *x)
+ #define OC_LINE 32              /* SH7785 operand cache line */
+ #define READ_BENCH_BYTES 8192   /* source + copy fit the 32 KB operand cache */
+
+-#if defined(__SH4__) && !defined(CP_USBDI_H)
++#if defined(__SH4__) && !defined(CP_USBDI_H) && !defined(MMI_AMI)
+ #include <sys/mman.h>
+ #define IN_ALIAS 1
+
+@@ -918,6 +927,9 @@ static int in_setup(struct xfer *x, size_t size, const char **mode)
+     x->cur = 0;
+     x->buf = x->ib[0].buf;
+     *mode = x->cached ? "cached view" : "UNCACHED (no cached view)";
++#ifdef MMI_AMI
++    return 0; /* No cached mapping or microbenchmarks on the Audi. */
++#endif
+     if (!x->cached)
+         LOGE(TAG, "%s: no cached view of libusbdi's buffer (%s): reading it uncached, ~40 cycles a byte", x->name,
+              why);
+@@ -1069,127 +1081,7 @@ static int bulk_in(struct xfer *x, uint8_t *out, size_t cap, int timeout_ms)
+
+ /* ---------------- descriptors ---------------- */
+
+-struct ep {
+-    uint8_t addr;
+-    uint16_t mps;
+-};
+-
+-/* What one configuration offers. */
+-struct cfg_info {
+-    int value;                    /* bConfigurationValue */
+-    int interfaces;               /* interface descriptors seen */
+-    int mux_if;
+-    struct ep mux_in, mux_out;
+-    int ncm_comm, ncm_data, ncm_alt;
+-    struct ep ncm_in, ncm_out;
+-    struct ep ncm_notify;         /* the communication interface's interrupt IN */
+-    int mac_index;                /* iMACAddress */
+-    uint16_t max_segment;         /* wMaxSegmentSize */
+-};
+-
+-static int has_mux(const struct cfg_info *f)
+-{
+-    return f->mux_if >= 0 && f->mux_in.addr && f->mux_out.addr;
+-}
+-
+-static int has_ncm(const struct cfg_info *f)
+-{
+-    return f->ncm_comm >= 0 && f->ncm_alt >= 0 && f->ncm_in.addr && f->ncm_out.addr;
+-}
+-
+-static void take_bulk(const uint8_t *d, struct ep *in, struct ep *out)
+-{
+-    struct ep e;
+-    if ((d[3] & 3) != USB_ATTRIB_BULK)
+-        return;
+-    e.addr = d[2];
+-    e.mps = (uint16_t)(d[4] | d[5] << 8);
+-    if (e.addr & USB_ENDPOINT_IN) {
+-        if (!in->addr)
+-            *in = e;
+-    } else if (!out->addr) {
+-        *out = e;
+-    }
+-}
+-
+-/* Parses a configuration as it comes on the wire: the usbmux interface
+- * (FF/FE/02) and the first CDC NCM function (communication 02/0D, its Union
+- * and Ethernet Networking functional descriptors, and the data interface's
+- * first alternate setting with a bulk pair). */
+-static void parse_config(const uint8_t *b, size_t len, struct cfg_info *f)
+-{
+-    enum { OTHER, MUX, COMM, DATA } kind = OTHER;
+-    size_t i;
+-    int cur_if = -1, cur_alt = -1, pass;
+-    struct ep din, dout;
+-    memset(f, 0, sizeof(*f));
+-    f->mux_if = f->ncm_comm = f->ncm_data = f->ncm_alt = f->mac_index = -1;
+-    for (pass = 0; pass < 2; pass++) {
+-        memset(&din, 0, sizeof(din));
+-        memset(&dout, 0, sizeof(dout));
+-        kind = OTHER;
+-        for (i = 0; i + 2 <= len; i += b[i]) {
+-            const uint8_t *d = b + i;
+-            uint8_t l = d[0], t = d[1];
+-            if (l < 2 || i + l > len)
+-                break;
+-            if (t == USB_DESC_CONFIGURATION && l >= 9) {
+-                f->value = d[5];
+-            } else if (t == USB_DESC_INTERFACE && l >= 9) {
+-                if (pass == 0)
+-                    f->interfaces++;
+-                if (pass == 1 && kind == DATA && din.addr && dout.addr && f->ncm_alt < 0) {
+-                    f->ncm_alt = cur_alt;
+-                    f->ncm_in = din;
+-                    f->ncm_out = dout;
+-                }
+-                cur_if = d[2];
+-                cur_alt = d[3];
+-                memset(&din, 0, sizeof(din));
+-                memset(&dout, 0, sizeof(dout));
+-                kind = OTHER;
+-                if (pass == 0 && d[5] == 0xff && d[6] == 0xfe && d[7] == 0x02 && cur_alt == 0 &&
+-                    f->mux_if < 0) {
+-                    f->mux_if = cur_if;
+-                    kind = MUX;
+-                } else if (pass == 0 && d[5] == USB_CLASS_COMM && d[6] == 0x0d && f->ncm_comm < 0) {
+-                    f->ncm_comm = cur_if;
+-                    kind = COMM;
+-                } else if (pass == 1 && d[5] == 0x0a && cur_if == f->ncm_data) {
+-                    kind = DATA;
+-                }
+-            } else if (t == USB_DESC_ENDPOINT && l >= 7) {
+-                if (kind == MUX)
+-                    take_bulk(d, &f->mux_in, &f->mux_out);
+-                else if (kind == COMM && (d[3] & 3) == USB_ATTRIB_INTERRUPT &&
+-                         (d[2] & USB_ENDPOINT_IN) && !f->ncm_notify.addr) {
+-                    f->ncm_notify.addr = d[2];
+-                    f->ncm_notify.mps = (uint16_t)(d[4] | d[5] << 8);
+-                }
+-                else if (kind == DATA)
+-                    take_bulk(d, &din, &dout);
+-            } else if (t == 0x24 && kind == COMM && l >= 3) {    /* CS_INTERFACE */
+-                if (d[2] == 0x06 && l >= 5 && f->ncm_data < 0)  /* Union */
+-                    f->ncm_data = d[4];
+-                else if (d[2] == 0x0f && l >= 13) {              /* Ethernet Networking */
+-                    f->mac_index = d[3];
+-                    f->max_segment = (uint16_t)(d[8] | d[9] << 8);
+-                }
+-            }
+-        }
+-        if (pass == 1 && kind == DATA && din.addr && dout.addr && f->ncm_alt < 0) {
+-            f->ncm_alt = cur_alt;
+-            f->ncm_in = din;
+-            f->ncm_out = dout;
+-        }
+-        if (pass == 0) {
+-            if (f->ncm_comm < 0)
+-                break;
+-            if (f->ncm_data < 0)
+-                f->ncm_data = f->ncm_comm + 1;
+-        }
+-    }
+-}
++#include "usb_descriptors.h"
+
+ /* Configuration index idx as on the wire, from GET_DESCRIPTOR. */
+ static int read_config_raw(struct qdev *q, int idx, uint8_t *buf, size_t cap, size_t *len)
+@@ -1395,7 +1287,11 @@ static void log_notification(const uint8_t *b, unsigned len)
+         hex[0] = 0;
+         for (i = 0; i < len && i < 16; i++)
+             snprintf(hex + 3 * i, 4, "%02x ", b[i]);
++#ifdef MMI_AMI
++        LOGI(TAG, "Unrecognized NCM notification (%u bytes)", len);
++#else
+         LOGI(TAG, "NCM notification (%u bytes): %s", len, hex);
++#endif
+     }
+ }
+
+@@ -1646,7 +1542,9 @@ static struct cp_usb *finish_open(struct qdev *q, const struct cfg_info *f,
+     g_open = q;
+     q->reconfig_until = now_ms() + 60000;   /* until the selections below are done */
+     pthread_mutex_unlock(&g_mx);
++#ifndef MMI_AMI
+     get_string(q, dd->iSerialNumber, u->base.serial, sizeof(u->base.serial));
++#endif
+     if (!(u->mq = attach_iface(q, f->value, f->mux_if, "usbmux")))
+         goto fail;
+     u->in = xfer_open(u->mq, f->value, f->mux_if, 0, f->mux_in.addr, f->mux_in.mps, "usbmux in");
+@@ -1738,7 +1636,11 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+ {
+     usbd_device_instance_t in, skip, scanned;
+     int requested = 0, skipping = 0, announced = 0, told_no_ncm = 0, last_err = 0, have_scanned = 0;
++#ifdef MMI_AMI
++    int step = 2, selected = 0; /* No USB recovery. Select a configuration at most once. */
++#else
+     int step = 0;                        /* recover_usb's */
++#endif
+     int64_t skip_since = 0, scanned_at = 0;
+     if (ncm)
+         *ncm = NULL;
+@@ -1756,6 +1658,7 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+         }
+         sleep_ms(1000);
+     }
++    ami_progress(18, "AMI USB host ready");
+     memset(&skip, 0, sizeof(skip));
+     memset(&scanned, 0, sizeof(scanned));
+     /* The last session ended that way and the phone did not come back. */
+@@ -1768,6 +1671,10 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+             deadline_ms = now_ms() + AFTER_RESTART_MS;
+     }
+     for (;;) {
++#ifdef MMI_AMI
++        /* Bound repeated reconfiguration even if io-usb keeps reporting the old configuration. */
++        if (now_ms() >= deadline_ms || (cancelled && cancelled())) break;
++#endif
+         if (skipping && (!table_has(&skip) || now_ms() - skip_since > 5000))
+             skipping = 0;    /* the pre-switch phone is gone (or 5 s passed): look at all */
+         if (pick_phone(&in, skipping ? &skip : NULL) &&
+@@ -1779,9 +1686,13 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+                     LOGW(TAG, "usbd_attach iPhone path=%u devno=%u: %s (%d)%s", (unsigned)in.path,
+                          (unsigned)in.devno, strerror(err), err,
+                          err == EBUSY ? ": another driver holds it" : "");
++                if (err != last_err)
++                    ami_progress(37, err == EBUSY ? "AMI USB busy" : "AMI USB attach failed");
+                 last_err = err;
++#ifndef MMI_AMI
+                 if (err == EBUSY)
+                     break;
++#endif
+             } else {
+                 struct usbd_desc_node *node;
+                 usbd_device_descriptor_t *ddp = usbd_device_descriptor(q->dev, &node), ddc;
+@@ -1790,6 +1701,7 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+                 memset(&best, 0, sizeof(best));
+                 last_err = 0;
+                 if (ddp) {
++                    ami_progress(35, "iPhone attached on AMI");
+                     ddc = *ddp;    /* a copy: the tree may change with the configuration */
+                     dd = &ddc;
+                     LOGI(TAG, "iPhone %04x:%04x, %u configurations, active %u",
+@@ -1804,10 +1716,18 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+                     /* Switch, then reconnect: io-usb reports the new
+                      * configuration's interfaces only to a new connection. */
+                     int rc;
++#ifdef MMI_AMI
++                    if (selected++) {
++                        LOGE(TAG, "configuration selection did not persist");
++                        q_put(q);
++                        break;
++                    }
++#endif
+                     pthread_mutex_lock(&g_mx);
+                     g_open = q;
+                     q->reconfig_until = now_ms() + RECONFIG_GRACE_MS;
+                     pthread_mutex_unlock(&g_mx);
++                    ami_progress(35, "Selecting USB configuration");
+                     rc = usbd_select_config(q->dev, (_uint8)best.value);
+                     if (rc != EOK)
+                         LOGE(TAG, "cannot switch the iPhone from configuration %u to %d: %s (%d)",
+@@ -1851,6 +1771,7 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+                     int rc;
+                     if (q_control(q, 0xc0, CP_USB_GET_MODE, 0, 0, mode, 4, 1000) == 4)
+                         LOGI(TAG, "iPhone mode %u:%u:%u:%u", mode[0], mode[1], mode[2], mode[3]);
++                    ami_progress(35, "Requesting CarPlay USB mode");
+                     rc = q_control(q, 0xc0, CP_USB_SET_MODE, 0, CP_USB_MODE_CARPLAY, &answer, 1, 1000);
+                     if (rc == 1)
+                         LOGI(TAG, "asked the iPhone to re-enumerate for CarPlay (answer 0x%02x)", answer);
+@@ -1861,6 +1782,7 @@ struct cp_usb *cp_usb_qnx_open(int64_t deadline_ms, int (*cancelled)(void), stru
+                     skipping = 1;
+                     skip_since = now_ms();
+                 } else if (!told_no_ncm++) {
++                    ami_progress(37, "No USB configuration with usbmux and NCM");
+                     LOGW(TAG, "the iPhone has no configuration with usbmux and CDC NCM%s",
+                          requested ? " after the CarPlay mode request" : "");
+                 }
+diff --git a/cpl/src/net/cp_cycles.h b/cpl/src/net/cp_cycles.h
+index 33c2e46..016fde8 100644
+--- a/cpl/src/net/cp_cycles.h
++++ b/cpl/src/net/cp_cycles.h
+@@ -142,7 +142,7 @@ static inline uint64_t cp_cycles_mono_ns(void)
+     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+ }
+
+-#if defined(__QNX__) && defined(__SH4__)
++#if defined(__QNX__) && defined(__SH4__) && !defined(MMI_AMI)
+ #include <sys/syspage.h>
+
+ #define CP_CYCLES_TMU_PAGE 0x7bff8000u     /* __SH_VM_TIMERPAGE_ADDR: TOCR's page, 0xffd80000 */
+diff --git a/cpl/src/wired/ami_progress.h b/cpl/src/wired/ami_progress.h
+new file mode 100644
+index 0000000..7c82999
+--- /dev/null
++++ b/cpl/src/wired/ami_progress.h
+@@ -0,0 +1,9 @@
++#ifndef AMI_PROGRESS_H
++#define AMI_PROGRESS_H
++/* The Audi build passes only fixed labels and page numbers to the SD viewer. */
++#ifdef MMI_AMI
++void ami_progress(int page, const char *event);
++#else
++#define ami_progress(page, event) ((void)0)
++#endif
++#endif
+diff --git a/cpl/src/wired/iphone_wired.c b/cpl/src/wired/iphone_wired.c
+index 4dc5a3e..197ed9f 100644
+--- a/cpl/src/wired/iphone_wired.c
++++ b/cpl/src/wired/iphone_wired.c
+@@ -1,5 +1,8 @@
+ #include "iphone_wired.h"
++#include "ami_progress.h"
+
++#include <dirent.h>
++#include <errno.h>
+ #include <stddef.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -118,8 +121,13 @@ static int system_buid(const char *dir, char out[37])
+     snprintf(out, 37, "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+              r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13],
+              r[14], r[15]);
+-    FILE *f = fopen(path, "w");
+-    if (!f || fprintf(f, "%s\n", out) < 0 || fclose(f) != 0) {
++    char tmp[608];
++    snprintf(tmp, sizeof tmp, "%s.new", path);
++    FILE *f = fopen(tmp, "w");
++    int ok = f && fprintf(f, "%s\n", out) > 0;
++    if (f && fclose(f) != 0) ok = 0;
++    if (!ok || rename(tmp, path) != 0) {
++        remove(tmp);
+         LOGE(TAG, "cannot write %s", path);
+         return -1;
+     }
+@@ -129,7 +137,8 @@ static int system_buid(const char *dir, char out[37])
+ static void copy_value(struct lockdown *ld, const char *key, char *out, size_t size)
+ {
+     struct pl *v = lockdown_get_value(ld, NULL, key);
+-    snprintf(out, size, "%s", v && v->type == PL_STRING ? v->str : "");
++    int written = snprintf(out, size, "%s", v && v->type == PL_STRING ? v->str : "");
++    if (written < 0 || (size_t)written >= size) out[0] = 0;
+     pl_free(v);
+ }
+
+@@ -172,30 +181,172 @@ static int open_lockdown(struct wired *w, const struct iphone_wired_config *cfg,
+
+ /* Pairs this accessory with the phone, waiting for the user to unlock it and
+  * tap "Trust". Each attempt goes over a fresh lockdown connection. */
++/* One receiver owns this directory. Publish FIFO order after the USB
++ * record and before eviction. A restart can then discard any orphan. */
++#define PHONE_LIMIT 3
++struct phone_order {
++    char id[PHONE_LIMIT][64];
++    int count;
++};
++
++static int valid_phone(const char *id)
++{
++    return *id && strlen(id) < 64 && strspn(id,
++        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-") == strlen(id);
++}
++
++static int phone_known(const struct phone_order *order, const char *id)
++{
++    for (int i = 0; i < order->count; i++)
++        if (!strcmp(order->id[i], id)) return 1;
++    return 0;
++}
++
++static int publish_order(const char *dir, const struct phone_order *order)
++{
++    char path[640], tmp[640];
++    snprintf(path, sizeof(path), "%s/phones", dir);
++    snprintf(tmp, sizeof(tmp), "%s/phones.new", dir);
++    FILE *f = fopen(tmp, "w");
++    if (!f) return -1;
++    for (int i = 0; i < order->count; i++)
++        fprintf(f, "%s\n", order->id[i]);
++    int failed = ferror(f);
++    if (fclose(f) || failed || rename(tmp, path)) {
++        remove(tmp);
++        return -1;
++    }
++    return 0;
++}
++
++/* Older releases had no index. Keep the three newest records, using
++ * the filename to break ties. Once indexed, wall clock changes and
++ * refreshing a rejected record cannot change the order. */
++static int scan_phones(const char *dir, struct phone_order *order, int migrate)
++{
++    DIR *d = opendir(dir);
++    if (!d) return -1;
++    time_t modified[PHONE_LIMIT];
++    int rc = -1;
++    for (;;) {
++        errno = 0;
++        struct dirent *entry = readdir(d);
++        if (!entry) {
++            rc = errno ? -1 : 0;
++            break;
++        }
++        char id[64], path[640];
++        size_t n = strcspn(entry->d_name, ".");
++        if (!n || n >= sizeof(id) || strcmp(entry->d_name + n, ".plist")) continue;
++        memcpy(id, entry->d_name, n);
++        id[n] = 0;
++        if (!valid_phone(id)) continue;
++        snprintf(path, sizeof(path), "%s/%s.plist", dir, id);
++        struct stat st;
++        if (stat(path, &st) || !S_ISREG(st.st_mode)) break;
++        if (!migrate) {
++            if (!phone_known(order, id) && remove(path)) break;
++            continue;
++        }
++        int i = order->count;
++        if (i == PHONE_LIMIT) {
++            if (st.st_mtime < modified[0] ||
++                (st.st_mtime == modified[0] && strcmp(id, order->id[0]) < 0)) continue;
++            i--;
++            memmove(modified, modified + 1, i * sizeof(*modified));
++            memmove(order->id, order->id + 1, i * sizeof(*order->id));
++        } else order->count++;
++        while (i && (st.st_mtime < modified[i-1] ||
++               (st.st_mtime == modified[i-1] && strcmp(id, order->id[i-1]) < 0))) {
++            modified[i] = modified[i-1];
++            strcpy(order->id[i], order->id[i-1]);
++            i--;
++        }
++        modified[i] = st.st_mtime;
++        strcpy(order->id[i], id);
++    }
++    closedir(d);
++    return rc;
++}
++
++static int load_order(const char *dir, struct phone_order *order)
++{
++    char path[640], line[66];
++    snprintf(path, sizeof(path), "%s/phones", dir);
++    FILE *f = fopen(path, "r");
++    order->count = 0;
++    if (!f) {
++        if (errno != ENOENT || scan_phones(dir, order, 1)) return -1;
++        if (!order->count) return 0;
++        if (publish_order(dir, order)) return -1;
++    } else {
++        while (fgets(line, sizeof(line), f)) {
++            size_t n = strcspn(line, "\n");
++            if (line[n] != '\n') goto invalid;
++            line[n] = 0;
++            if (!valid_phone(line) || phone_known(order, line) ||
++                order->count == PHONE_LIMIT) goto invalid;
++            strcpy(order->id[order->count++], line);
++        }
++        if (ferror(f) || !order->count) goto invalid;
++        fclose(f);
++    }
++    return scan_phones(dir, order, 0);
++invalid:
++    fclose(f);
++    return -1;
++}
++
++static int remember_phone(const char *dir, struct phone_order *order, const char *id)
++{
++    if (phone_known(order, id)) return 0;
++    char oldest[640] = "";
++    if (order->count == PHONE_LIMIT) {
++        snprintf(oldest, sizeof(oldest), "%s/%s.plist", dir, order->id[0]);
++        order->count--;
++        memmove(order->id, order->id + 1, order->count * sizeof(*order->id));
++    }
++    strcpy(order->id[order->count++], id);
++    if (publish_order(dir, order)) return -1;
++    if (*oldest && remove(oldest) && errno != ENOENT)
++        LOGW(TAG, "profile cleanup deferred until next connection");
++    return 0;
++}
++
+ static int pair(struct wired *w, const struct iphone_wired_config *cfg, struct pair_record *pr,
+                 const char *path, int64_t deadline)
+ {
+-    int told_unlock = 0, told_trust = 0;
++    int told_unlock = 0, told_trust = 0, retried = 0;
+     for (;;) {
+         const char *err = lockdown_pair(w->ld, pr);
+         if (!err) {
++            ami_progress(34, "USB trust accepted");
+             LOGI(TAG, "paired");
+-            return pair_record_save(pr, path);
++            int saved = pair_record_save(pr, path);
++            if (saved != 0) ami_progress(39, "USB pairing save failed");
++            return saved;
+         }
+         if (strcmp(err, "PairingDialogResponsePending") == 0) {
++            if (!told_trust) ami_progress(33, "USB trust pending");
+             if (!told_trust++)
+                 LOGI(TAG, "tap \"Trust\" on the iPhone to pair with this accessory");
+         } else if (strcmp(err, "PasswordProtected") == 0) {
++            if (!told_unlock) ami_progress(32, "USB unlock required");
+             if (!told_unlock++)
+                 LOGI(TAG, "unlock the iPhone to pair with this accessory");
++        } else if (!strcmp(err, "ConnectionFailed") && !retried++ && usbmux_alive(w->mux)) {
++            ami_progress(33, "USB trust reconnect");
+         } else if (strcmp(err, "UserDeniedPairing") == 0) {
++            ami_progress(39, "USB trust declined");
+             LOGE(TAG, "the iPhone's user declined to trust this accessory");
+             return -1;
+         } else {
++            ami_progress(39, "USB pair request failed");
+             LOGE(TAG, "pairing failed: %s", err);
+             return -1;
+         }
+         if (now_ms() >= deadline || (cfg->cancelled && cfg->cancelled(cfg->user))) {
++            ami_progress(39, "USB pairing timed out");
+             LOGE(TAG, "gave up waiting for the iPhone to pair");
+             return -1;
+         }
+@@ -235,19 +386,30 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+
+     snprintf(dir, sizeof(dir), "%s/lockdown", cfg->state_dir);
+     mkdir(dir, 0700);
++    ami_progress(36, "USB host identity");
+     if (system_buid(dir, buid) != 0)
+         goto fail;
+-    if (!(w->mux = usbmux_start(usb, 5000)) || open_lockdown(w, cfg, label, out) != 0)
++    ami_progress(36, "USB mux starting");
++    if (!(w->mux = usbmux_start(usb, 5000)))
++        goto fail;
++    ami_progress(36, "USB lockdown connecting");
++    if (open_lockdown(w, cfg, label, out) != 0)
+         goto fail;
+     copy_value(w->ld, "DeviceName", out->name, sizeof(out->name));
+     copy_value(w->ld, "ProductVersion", out->ios, sizeof(out->ios));
+     LOGI(TAG, "iPhone with iOS %s", out->ios);
++    /* Never use a path component or truncated ID supplied by the device. */
++    struct phone_order order;
++    if (!valid_phone(out->udid) || load_order(dir, &order))
++        goto fail;
+     snprintf(path, sizeof(path), "%s/%s.plist", dir, out->udid);
+
+     int repaired = 0;
+     for (;;) {
+-        if (pair_record_load(&pr, path) != 0) {
++        if (repaired || pair_record_load(&pr, path) != 0) {
++            ami_progress(36, "USB device key requested");
+             struct pl *key = lockdown_get_value(w->ld, NULL, "DevicePublicKey");
++            if (key && key->type == PL_DATA) ami_progress(31, "USB preparing new pairing");
+             int ok = key && key->type == PL_DATA &&
+                      pair_record_generate(&pr, key->data, key->len, buid) == 0;
+             pl_free(key);
+@@ -255,30 +417,53 @@ int iphone_wired_open(struct cp_usb *usb, const struct iphone_wired_config *cfg,
+                 LOGE(TAG, "could not make a pair record for the phone");
+                 goto fail;
+             }
++            /* Slow SH4 setup must leave time for the human response. */
++            if (deadline < now_ms() + 60000) deadline = now_ms() + 60000;
++            ami_progress(33, "USB trust requested");
+             if (pair(w, cfg, &pr, path, deadline) != 0)
+                 goto fail;
++            if (remember_phone(dir, &order, out->udid)) {
++                remove(path);
++                ami_progress(39, "USB pairing save failed");
++                goto fail;
++            }
++            ami_progress(34, "USB phone profile saved");
++        } else {
++            ami_progress(34, "USB cached pairing loaded");
+         }
++        ami_progress(34, "USB session starting");
+         const char *err = lockdown_start_session(w->ld, &pr);
++        /* A phone may close the pairing socket when Trust is accepted.
++         * Reopen once on this same mux without changing authentication. */
++        if (err && !strcmp(err, "ConnectionFailed") && usbmux_alive(w->mux) &&
++            now_ms() < deadline && !(cfg->cancelled && cfg->cancelled(cfg->user))) {
++            ami_progress(34, "USB session reconnect");
++            lockdown_close(w->ld);
++            if (!(w->ld = lockdown_open(w->mux, label, 5000)))
++                goto fail;
++            err = lockdown_start_session(w->ld, &pr);
++        }
+         if (!err)
+             break;
+-        /* CarPlayController: a record the phone rejects is cleared and
+-         * pairing starts over, once. */
++        /* Retry once, preserving the old record until Trust succeeds. */
+         if ((strcmp(err, "InvalidHostID") == 0 || strcmp(err, "InvalidPairRecord") == 0) &&
+             !repaired++) {
+             LOGW(TAG, "the phone rejected the saved pair record (%s): pairing again", err);
++            ami_progress(36, "USB cached pairing rejected");
+             pair_record_free(&pr);
+-            remove(path);
+             lockdown_close(w->ld);
+             if (!(w->ld = lockdown_open(w->mux, label, 5000)))
+                 goto fail;
+             continue;
+         }
++        ami_progress(39, "USB session rejected");
+         LOGE(TAG, "StartSession failed: %s", err);
+         goto fail;
+     }
+
+     uint16_t port;
+     int ssl;
++    ami_progress(34, "USB Carkit requested");
+     if (lockdown_start_service(w->ld, CARKIT_SERVICE, &port, &ssl) != 0)
+         goto fail;
+     if (!(w->service = usbmux_connect(w->mux, port, 5000))) {
+diff --git a/cpl/src/airplay/ap_net_lwip.c b/cpl/src/airplay/ap_net_lwip.c
+index c317e32..278a803 100644
+--- a/cpl/src/airplay/ap_net_lwip.c
++++ b/cpl/src/airplay/ap_net_lwip.c
+@@ -15,10 +15,23 @@
+ #include <stdio.h>
+ #include <string.h>
+
+-#include "lwip/sockets.h"
+-
+ #include "cp_log.h"
++
++#ifdef MMI_NATIVE_SOCKETS
++/* The Audi hotspot belongs to QNX's io-net stack. */
++#include <unistd.h>
++#include <sys/poll.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <netinet/in.h>
++#include <netinet/tcp.h>
++#include <arpa/inet.h>
++#define NET_CALL(name) name
++#else
++#include "lwip/sockets.h"
+ #include "net/cp_net.h"
++#define NET_CALL(name) lwip_ ## name
++#endif
+
+ #define TAG "ap-net"
+
+@@ -26,12 +39,12 @@ static int bound_port_of(int fd)
+ {
+     struct sockaddr_storage ss;
+     socklen_t len = sizeof(ss);
+-    if (lwip_getsockname(fd, (struct sockaddr *)&ss, &len) != 0)
++    if (NET_CALL(getsockname)(fd, (struct sockaddr *)&ss, &len) != 0)
+         return -1;
+     if (ss.ss_family == AF_INET)
+-        return lwip_ntohs(((const struct sockaddr_in *)&ss)->sin_port);
++        return NET_CALL(ntohs)(((const struct sockaddr_in *)&ss)->sin_port);
+     if (ss.ss_family == AF_INET6)
+-        return lwip_ntohs(((const struct sockaddr_in6 *)&ss)->sin6_port);
++        return NET_CALL(ntohs)(((const struct sockaddr_in6 *)&ss)->sin6_port);
+     return -1;
+ }
+
+@@ -40,16 +53,23 @@ static int open_bound(const char *address, int port, int type)
+     struct sockaddr_storage ss;
+     socklen_t slen;
+     int family, fd, on = 1, off = 0;
++#ifdef MMI_NATIVE_SOCKETS
++    if (!address || !*address || !strcmp(address, "0.0.0.0") || !strcmp(address, "::"))
++        return -1;
++#else
+     if (cp_net_init() != 0)
+         return -1;
++#endif
+     memset(&ss, 0, sizeof(ss));
+     if (address && !strchr(address, ':')) {
+         struct sockaddr_in *sa4 = (struct sockaddr_in *)&ss;
++#if defined(__QNXNTO__) || !defined(MMI_NATIVE_SOCKETS)
+         sa4->sin_len = sizeof(*sa4);
++#endif
+         sa4->sin_family = AF_INET;
+-        sa4->sin_port = lwip_htons((u16_t)port);
++        sa4->sin_port = NET_CALL(htons)((uint16_t)port);
+         if (strcmp(address, "0.0.0.0") != 0 &&
+-            lwip_inet_pton(AF_INET, address, &sa4->sin_addr) != 1) {
++            NET_CALL(inet_pton)(AF_INET, address, &sa4->sin_addr) != 1) {
+             LOGE(TAG, "bad IPv4 bind address %s", address);
+             return -1;
+         }
+@@ -57,28 +77,32 @@ static int open_bound(const char *address, int port, int type)
+         slen = sizeof(*sa4);
+     } else {
+         struct sockaddr_in6 *sa6 = (struct sockaddr_in6 *)&ss;
++#if defined(__QNXNTO__) || !defined(MMI_NATIVE_SOCKETS)
+         sa6->sin6_len = sizeof(*sa6);
++#endif
+         sa6->sin6_family = AF_INET6;
+-        sa6->sin6_port = lwip_htons((u16_t)port);
++        sa6->sin6_port = NET_CALL(htons)((uint16_t)port);
+         if (address && strcmp(address, "::") != 0 &&
+-            lwip_inet_pton(AF_INET6, address, &sa6->sin6_addr) != 1) {
++            NET_CALL(inet_pton)(AF_INET6, address, &sa6->sin6_addr) != 1) {
+             LOGE(TAG, "bad IPv6 bind address %s", address);
+             return -1;
+         }
+         family = AF_INET6;
+         slen = sizeof(*sa6);
+     }
+-    fd = lwip_socket(family, type, 0);
++    fd = NET_CALL(socket)(family, type, 0);
+     if (fd < 0) {
+-        LOGE(TAG, "lwIP has no free socket (errno %d)", errno);
++        LOGE(TAG, "socket creation failed (errno %d)", errno);
+         return -1;
+     }
+-    lwip_setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
++    NET_CALL(setsockopt)(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+     if (family == AF_INET6 && (!address || strcmp(address, "::") == 0))
+-        lwip_setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
+-    if (lwip_bind(fd, (struct sockaddr *)&ss, slen) != 0 ||
+-        (type == SOCK_STREAM && lwip_listen(fd, 8) != 0)) {
+-        lwip_close(fd);
++        NET_CALL(setsockopt)(fd, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off));
++    if (NET_CALL(bind)(fd, (struct sockaddr *)&ss, slen) != 0 ||
++        (type == SOCK_STREAM && NET_CALL(listen)(fd, 8) != 0)) {
++        int saved_error = errno;
++        NET_CALL(close)(fd);
++        errno = saved_error;
+         return -1;
+     }
+     return fd;
+@@ -113,7 +137,7 @@ static int wait_readable(int fd, int timeout_ms)
+         p.fd = fd;
+         p.events = POLLIN;
+         p.revents = 0;
+-        rc = lwip_poll(&p, 1, timeout_ms);
++        rc = NET_CALL(poll)(&p, 1, timeout_ms);
+         if (rc < 0 && errno == EINTR)
+             continue;
+         if (rc <= 0)
+@@ -132,38 +156,42 @@ int ap_net_tcp_connect(const uint8_t *addr, int is_v6, int port, int timeout_ms)
+     if (is_v6) {
+         struct sockaddr_in6 *sa6 = (struct sockaddr_in6 *)&ss;
+         len = sizeof(*sa6);
+-        sa6->sin6_len = (u8_t)len;
++#if defined(__QNXNTO__) || !defined(MMI_NATIVE_SOCKETS)
++        sa6->sin6_len = (uint8_t)len;
++#endif
+         sa6->sin6_family = AF_INET6;
+-        sa6->sin6_port = lwip_htons((u16_t)port);
++        sa6->sin6_port = NET_CALL(htons)((uint16_t)port);
+         memcpy(&sa6->sin6_addr, addr, 16);
+     } else {
+         struct sockaddr_in *sa4 = (struct sockaddr_in *)&ss;
+         len = sizeof(*sa4);
+-        sa4->sin_len = (u8_t)len;
++#if defined(__QNXNTO__) || !defined(MMI_NATIVE_SOCKETS)
++        sa4->sin_len = (uint8_t)len;
++#endif
+         sa4->sin_family = AF_INET;
+-        sa4->sin_port = lwip_htons((u16_t)port);
++        sa4->sin_port = NET_CALL(htons)((uint16_t)port);
+         memcpy(&sa4->sin_addr, addr, 4);
+     }
+-    fd = lwip_socket(is_v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
++    fd = NET_CALL(socket)(is_v6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0);
+     if (fd < 0) {
+-        LOGE(TAG, "lwIP has no free socket (errno %d)", errno);
++        LOGE(TAG, "socket creation failed (errno %d)", errno);
+         return -1;
+     }
+-    lwip_ioctl(fd, FIONBIO, &on);
+-    if (lwip_connect(fd, (struct sockaddr *)&ss, len) != 0) {
++    NET_CALL(ioctl)(fd, FIONBIO, &on);
++    if (NET_CALL(connect)(fd, (struct sockaddr *)&ss, len) != 0) {
+         if (errno != EINPROGRESS)
+             goto fail;
+         p.fd = fd;
+         p.events = POLLOUT;
+         p.revents = 0;
+         len = sizeof(err);
+-        if (lwip_poll(&p, 1, timeout_ms) <= 0 || lwip_getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err)
++        if (NET_CALL(poll)(&p, 1, timeout_ms) <= 0 || NET_CALL(getsockopt)(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0 || err)
+             goto fail;
+     }
+-    lwip_ioctl(fd, FIONBIO, &off);
++    NET_CALL(ioctl)(fd, FIONBIO, &off);
+     return fd;
+ fail:
+-    lwip_close(fd);
++    NET_CALL(close)(fd);
+     return -1;
+ }
+
+@@ -181,7 +209,7 @@ int ap_net_accept(int fd, int timeout_ms, struct ap_addr *peer)
+         return AP_NET_ACCEPT_TIMEOUT;
+     if (rc < 0)
+         return -1;
+-    conn = lwip_accept(fd, (struct sockaddr *)&sa, &len);
++    conn = NET_CALL(accept)(fd, (struct sockaddr *)&sa, &len);
+     if (conn < 0)
+         return would_block(errno) || errno == ECONNABORTED ? AP_NET_ACCEPT_TIMEOUT : -1;
+     if (peer) {
+@@ -196,8 +224,8 @@ int ap_net_accept(int fd, int timeout_ms, struct ap_addr *peer)
+
+ int ap_net_recv(int fd, void *buf, size_t len, int timeout_ms)
+ {
+-    /* Fast path: drain queued pbufs without lwip_poll() select_cb setup. */
+-    ssize_t n = lwip_recv(fd, buf, len, MSG_DONTWAIT);
++    /* Fast path: drain queued pbufs without NET_CALL(poll)() select_cb setup. */
++    ssize_t n = NET_CALL(recv)(fd, buf, len, MSG_DONTWAIT);
+     if (n > 0)
+         return (int)n;
+     if (n == 0 || !would_block(errno))
+@@ -207,7 +235,7 @@ int ap_net_recv(int fd, void *buf, size_t len, int timeout_ms)
+         return AP_NET_TIMEOUT;
+     if (rc < 0)
+         return AP_NET_CLOSED;
+-    n = lwip_recv(fd, buf, len, MSG_DONTWAIT);
++    n = NET_CALL(recv)(fd, buf, len, MSG_DONTWAIT);
+     if (n < 0 && would_block(errno))
+         return AP_NET_TIMEOUT;
+     return n > 0 ? (int)n : AP_NET_CLOSED;
+@@ -217,7 +245,7 @@ int ap_net_recvfrom(int fd, void *buf, size_t len, int timeout_ms, struct ap_add
+ {
+     struct sockaddr_storage sa;
+     socklen_t slen = sizeof(sa);
+-    ssize_t n = lwip_recvfrom(fd, buf, len, MSG_DONTWAIT, (struct sockaddr *)&sa, &slen);
++    ssize_t n = NET_CALL(recvfrom)(fd, buf, len, MSG_DONTWAIT, (struct sockaddr *)&sa, &slen);
+     if (n < 0) {
+         if (errno == ECONNREFUSED)
+             return AP_NET_TIMEOUT;
+@@ -229,7 +257,7 @@ int ap_net_recvfrom(int fd, void *buf, size_t len, int timeout_ms, struct ap_add
+         if (rc < 0)
+             return AP_NET_CLOSED;
+         slen = sizeof(sa);
+-        n = lwip_recvfrom(fd, buf, len, MSG_DONTWAIT, (struct sockaddr *)&sa, &slen);
++        n = NET_CALL(recvfrom)(fd, buf, len, MSG_DONTWAIT, (struct sockaddr *)&sa, &slen);
+         if (n < 0)
+             return would_block(errno) || errno == ECONNREFUSED ? AP_NET_TIMEOUT : AP_NET_CLOSED;
+     }
+@@ -248,7 +276,7 @@ int ap_net_send_all(int fd, const void *buf, size_t len)
+ {
+     const uint8_t *p = buf;
+     while (len > 0) {
+-        ssize_t n = lwip_send(fd, p, len, 0);
++        ssize_t n = NET_CALL(send)(fd, p, len, 0);
+         if (n < 0 && errno == EINTR)
+             continue;
+         if (n <= 0)
+@@ -261,42 +289,45 @@ int ap_net_send_all(int fd, const void *buf, size_t len)
+
+ int ap_net_sendto(int fd, const void *buf, size_t len, const struct ap_addr *to)
+ {
+-    ssize_t n = lwip_sendto(fd, buf, len, 0, (const struct sockaddr *)to->storage, to->len);
++    ssize_t n = NET_CALL(sendto)(fd, buf, len, 0, (const struct sockaddr *)to->storage, to->len);
+     return n == (ssize_t)len ? 0 : -1;
+ }
+
+ void ap_net_shutdown(int fd)
+ {
+     if (fd >= 0)
+-        lwip_shutdown(fd, SHUT_RDWR);
++        NET_CALL(shutdown)(fd, SHUT_RDWR);
+ }
+
+ void ap_net_close(int fd)
+ {
+     if (fd >= 0)
+-        lwip_close(fd);
++        NET_CALL(close)(fd);
+ }
+
+ void ap_net_tcp_tune(int fd)
+ {
+-    int on = 1, idle = 10, interval = 3, count = 3;
+-    lwip_setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+-    lwip_setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
+-    lwip_setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+-    lwip_setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+-    lwip_setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
++    int on = 1;
++    NET_CALL(setsockopt)(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
++    NET_CALL(setsockopt)(fd, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on));
++#if defined(TCP_KEEPIDLE) && defined(TCP_KEEPINTVL) && defined(TCP_KEEPCNT)
++    int idle = 10, interval = 3, count = 3;
++    NET_CALL(setsockopt)(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
++    NET_CALL(setsockopt)(fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
++    NET_CALL(setsockopt)(fd, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
++#endif
+ }
+
+ void ap_net_set_rcvbuf(int fd, int bytes)
+ {
+-    lwip_setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes));
++    NET_CALL(setsockopt)(fd, SOL_SOCKET, SO_RCVBUF, &bytes, sizeof(bytes));
+ }
+
+ void ap_addr_set_port(struct ap_addr *addr, int port)
+ {
+     struct sockaddr_storage *ss = (struct sockaddr_storage *)addr->storage;
+     if (ss->ss_family == AF_INET)
+-        ((struct sockaddr_in *)ss)->sin_port = lwip_htons((u16_t)port);
++        ((struct sockaddr_in *)ss)->sin_port = NET_CALL(htons)((uint16_t)port);
+     else if (ss->ss_family == AF_INET6)
+-        ((struct sockaddr_in6 *)ss)->sin6_port = lwip_htons((u16_t)port);
++        ((struct sockaddr_in6 *)ss)->sin6_port = NET_CALL(htons)((uint16_t)port);
+ }
+diff --git a/cpl/src/airplay/ap_internal.h b/cpl/src/airplay/ap_internal.h
+index f09bacb..ad01d0b 100644
+--- a/cpl/src/airplay/ap_internal.h
++++ b/cpl/src/airplay/ap_internal.h
+@@ -15,7 +15,7 @@
+
+ #define AP_MAX_SESSIONS 4
+ #define AP_MAX_AUDIO 4
+-#define AP_MAX_PAIRINGS 16
++#define AP_MAX_PAIRINGS 3
+ /* How often blocked receive loops look at their stop flag. */
+ #define AP_POLL_MS 200
+
+diff --git a/cpl/src/airplay/ap_identity.c b/cpl/src/airplay/ap_identity.c
+index 5491d68..b58cb52 100644
+--- a/cpl/src/airplay/ap_identity.c
++++ b/cpl/src/airplay/ap_identity.c
+@@ -23,6 +23,21 @@ static FILE *open_in_dir(const struct airplay_server *server, const char *name,
+     return fopen(path, mode);
+ }
+
++/* Publish only complete records. An interrupted update leaves the last
++ * working identity and all previously paired phones intact. */
++static void publish(const struct airplay_server *server, FILE *f, const char *name)
++{
++    char path[PATH_MAX], tmp[PATH_MAX];
++    int ok = !ferror(f);
++    if (fclose(f) != 0) ok = 0;
++    snprintf(path, sizeof path, "%s/%s", server->cfg.storage_dir, name);
++    snprintf(tmp, sizeof tmp, "%s/%s.new", server->cfg.storage_dir, name);
++    if (!ok || rename(tmp, path) != 0) {
++        remove(tmp);
++        LOGW(TAG, "could not save AirPlay state");
++    }
++}
++
+ static bool unhex(const char *text, uint8_t *out, size_t len)
+ {
+     for (size_t i = 0; i < len; i++) {
+@@ -68,7 +83,7 @@ static bool read_identity(struct airplay_server *server)
+
+ static void write_identity(const struct airplay_server *server)
+ {
+-    FILE *f = open_in_dir(server, IDENTITY_FILE, "w");
++    FILE *f = open_in_dir(server, IDENTITY_FILE ".new", "w");
+     if (!f) {
+         if (server->cfg.storage_dir)
+             LOGW(TAG, "cannot write %s/%s; the phone will have to pair again next start",
+@@ -79,36 +94,59 @@ static void write_identity(const struct airplay_server *server)
+     ap_hex(seed_hex, server->seed, 32);
+     fprintf(f, "private=%s\npublic=%s\npairing_id=%s\n", seed_hex, server->public_key_hex,
+             server->pairing_id);
+-    fclose(f);
++    publish(server, f, IDENTITY_FILE);
+ }
+
+-static void read_pairings(struct airplay_server *server)
++static void write_pairings(const struct airplay_server *server)
+ {
+-    FILE *f = open_in_dir(server, PAIRINGS_FILE, "r");
++    FILE *f = open_in_dir(server, PAIRINGS_FILE ".new", "w");
+     if (!f)
+         return;
+-    char key_hex[80], id[64];
+-    while (server->npairings < AP_MAX_PAIRINGS && fscanf(f, "%79s %63s", key_hex, id) == 2) {
+-        struct ap_pairing *p = &server->pairings[server->npairings];
+-        if (strlen(key_hex) == 64 && unhex(key_hex, p->public_key, 32)) {
+-            snprintf(p->id, sizeof(p->id), "%s", id);
+-            server->npairings++;
++    for (int i = 0; i < server->npairings; i++) {
++        char key_hex[65];
++        ap_hex(key_hex, server->pairings[i].public_key, 32);
++        fprintf(f, "%s %s\n", key_hex, server->pairings[i].id);
++    }
++    publish(server, f, PAIRINGS_FILE);
++}
++
++static int store_pairing(struct airplay_server *server, const char *id, const uint8_t key[32])
++{
++    int evicted = 0;
++    struct ap_pairing *slot = NULL;
++    for (int i = 0; i < server->npairings; i++)
++        if (strcmp(server->pairings[i].id, id) == 0)
++            slot = &server->pairings[i];
++    if (!slot) {
++        /* Full: forget the oldest phone rather than refuse a new one. */
++        if (server->npairings == AP_MAX_PAIRINGS) {
++            memmove(&server->pairings[0], &server->pairings[1],
++                    sizeof(server->pairings[0]) * (AP_MAX_PAIRINGS - 1));
++            server->npairings--;
++            evicted = 1;
+         }
++        slot = &server->pairings[server->npairings++];
+     }
+-    fclose(f);
++    snprintf(slot->id, sizeof(slot->id), "%s", id);
++    memcpy(slot->public_key, key, 32);
++    return evicted;
+ }
+
+-static void write_pairings(const struct airplay_server *server)
++static void read_pairings(struct airplay_server *server)
+ {
+-    FILE *f = open_in_dir(server, PAIRINGS_FILE, "w");
++    FILE *f = open_in_dir(server, PAIRINGS_FILE, "r");
+     if (!f)
+         return;
+-    for (int i = 0; i < server->npairings; i++) {
+-        char key_hex[65];
+-        ap_hex(key_hex, server->pairings[i].public_key, 32);
+-        fprintf(f, "%s %s\n", key_hex, server->pairings[i].id);
++    char key_hex[80], id[64];
++    uint8_t key[32];
++    int trimmed = 0;
++    while (fscanf(f, "%79s %63s", key_hex, id) == 2) {
++        if (strlen(key_hex) == 64 && unhex(key_hex, key, 32))
++            trimmed |= store_pairing(server, id, key);
+     }
++    int complete = feof(f) && !ferror(f);
+     fclose(f);
++    if (trimmed && complete) write_pairings(server);
+ }
+
+ int ap_identity_load(struct airplay_server *server)
+@@ -145,21 +183,7 @@ int ap_identity_load(struct airplay_server *server)
+ void ap_pairing_save(struct airplay_server *server, const char *id, const uint8_t key[32])
+ {
+     pthread_mutex_lock(&server->pair_lock);
+-    struct ap_pairing *slot = NULL;
+-    for (int i = 0; i < server->npairings; i++)
+-        if (strcmp(server->pairings[i].id, id) == 0)
+-            slot = &server->pairings[i];
+-    if (!slot) {
+-        /* Full: forget the oldest phone rather than refuse a new one. */
+-        if (server->npairings == AP_MAX_PAIRINGS) {
+-            memmove(&server->pairings[0], &server->pairings[1],
+-                    sizeof(server->pairings[0]) * (AP_MAX_PAIRINGS - 1));
+-            server->npairings--;
+-        }
+-        slot = &server->pairings[server->npairings++];
+-    }
+-    snprintf(slot->id, sizeof(slot->id), "%s", id);
+-    memcpy(slot->public_key, key, 32);
++    store_pairing(server, id, key);
+     write_pairings(server);
+     pthread_mutex_unlock(&server->pair_lock);
+ }
