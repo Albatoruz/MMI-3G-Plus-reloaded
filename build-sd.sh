@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the combined RAM CarPlay card from a Git checkout. Never read a live SD.
+# Build the combined local CarPlay card from a Git checkout. Never read a live SD.
 set -euo pipefail
 
 if [[ $# != 1 || $1 == --help || $1 == -h ]]; then
@@ -39,37 +39,23 @@ git submodule update --init --checkout -- "$bmw"
 deps=(aa/third_party/mbedtls cpl/third_party/lwip cpl/third_party/monocypher)
 git -C "$bmw" submodule update --init --checkout -- "${deps[@]}"
 
-# Export only committed sources. Keep local changes and the submodule untouched.
+# Build from exactly the source snapshot that will accompany the binaries.
 mkdir -p out
 work=$(mktemp -d "$root/out/.build-ami.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-export BMW_ROOT="$work/bmw"
-mkdir "$BMW_ROOT"
-git -C "$bmw" archive HEAD com/c64avc/src cpl/src cpl/tools/verify_sh4_chacha.py \
-    cpl/third_party/sources.txt | tar -xf - -C "$BMW_ROOT"
-for dep in "${deps[@]}"; do
-    mkdir -p "$BMW_ROOT/$dep"
-    case "$dep" in
-        aa/third_party/mbedtls) paths=(include library) ;;
-        *) paths=(src) ;;
-    esac
-    git -C "$bmw/$dep" archive HEAD "${paths[@]}" | tar -xf - -C "$BMW_ROOT/$dep"
-done
-# Stop Git at the temporary directory so the patch targets only the export.
-GIT_CEILING_DIRECTORIES="$work" git -C "$BMW_ROOT" apply "$root/carplay/patches/bmw-cic-wired.patch"
-
+python3 carplay/tester/release.py stage "$work"
+cd "$work/source"
 echo "Compiling QNX SH4 receiver and viewer"
-unset MBEDTLS_DIR BUILD_WLAN_CORE
-sh "$BMW_ROOT/cpl/mmi/build.sh" "$work/receiver"
-sh carplay/native/build_temporary.sh "$work/view"
-"$strip" "$work/view/cp-view" "$work/receiver/mmi-wired"
+bash carplay/build-binaries.sh "$work/bin"
 
 echo "Packaging SD card"
-python3 carplay/tester/make_sd_menu.py "$work/view/cp-view" \
-    "$work/receiver/mmi-wired" "$installer" "$work/card"
+python3 carplay/tester/make_sd_menu.py "$work/bin/cp-view" \
+    "$work/bin/mmi-wired" "$installer" "$work/card"
 cp carplay/tester/SD-README.txt "$work/card/README.txt"
 cp carplay/third_party/libsbc/LICENSE "$work/card/libsbc-LICENSE.txt"
 echo 'mm=170x101' > "$work/card/display.conf"
+python3 carplay/tester/release.py bundle "$work"
+cd "$root"
 python3 - "$work" <<'PY'
 import sys
 from pathlib import Path
@@ -88,7 +74,9 @@ with ZipFile(archive, "w", ZIP_DEFLATED) as z:
 with ZipFile(archive) as z:
     names = set(z.namelist())
     required = {"copie_scr.sh", "run.sh", "bin/cp-view", "bin/mmi-wired",
-                "display.conf", "install-card/run.sh"}
+                "display.conf", "install-card/run.sh", "source.zip", "SHA256SUMS",
+                "licenses/carplay/LICENSE", "licenses/LICENSE.md", "licenses/NOTICE.md",
+                "licenses/THIRD-PARTY.md", "licenses/BMW-NOTICE.txt"}
     if names & {"carplay.sh", "session.sh"}:
         sys.exit("Unexpected temporary launcher")
     required.update({"boot-hook.sh", "installed.sh", "carplay_disk.sh",
@@ -99,13 +87,16 @@ with ZipFile(archive) as z:
 # Keep a separate, matching restore ZIP even if the primary card is lost.
 restore = work / "carplay-recovery.zip"
 with ZipFile(restore, "w", ZIP_DEFLATED) as z:
-    for name in ("run.sh", "copie_scr.sh", "boot-hook.sh", "carplay_disk.sh"):
-        z.write(card / "carplay-recovery" / name, name)
+    recovery = card / "carplay-recovery"
+    for path in sorted(recovery.rglob("*")):
+        if path.is_file():
+            z.write(path, path.relative_to(recovery))
 with ZipFile(restore) as z:
     if z.testzip():
         sys.exit("CarPlay recovery ZIP verification failed")
 restore.replace("out/carplay-recovery.zip")
 archive.replace("out/ami-sd-menu.zip")
 PY
+echo "Local build only. Resolve the cp-view licensing conflict before redistribution."
 echo "Ready: $root/out/ami-sd-menu.zip"
 echo "Separate removal card: $root/out/carplay-recovery.zip"

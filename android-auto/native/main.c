@@ -637,6 +637,9 @@ static void usage(void)
     fprintf(stderr,
         "aa-hu [--cert DIR] [--capture DIR] [--video FILE|-] [--seconds N] [--loop] [--port N]\n"
         "  --cert DIR     head-unit certificate dir with hu.crt + hu.key (default certs/jvc)\n"
+#ifdef __QNXNTO__
+        "  --carplay PROGRAM MFI_DIR STATE_DIR   wired receiver (one session)\n"
+#endif
         "  --capture DIR  where video.h264, audio-ch*.pcm and aa-hu.log go (default .)\n"
         "  --video -      also write the H.264 stream to stdout (for a viewer)\n"
         "  --seconds N    end each session after N s (tests)\n"
@@ -666,10 +669,77 @@ static void usage(void)
         "                 while the phone has the microphone open (assistant listening)\n");
 }
 
+#ifndef _WIN32
+#include "../../carplay/native/projection.h"
+static int projection_run(const char *const *args)
+{
+    struct projection p;
+    int rc = -1, talking = 0;
+    double last_audio = 0, last_video = aa_uptime();
+    if (projection_start(&p, args)) { aa_log("projection helper failed to start"); return -1; }
+    for (;;) {
+        char key[64];
+        size_t len;
+        int kind;
+        if (poll_cmd(key, sizeof key - 1)) {
+            if (!strcmp(key, "quit")) { rc = 1; break; }
+            if (linked && !covered && !aa_hidden && key[0] != 'M' && !strchr(key, '\r')) {
+                size_t n = strlen(key);
+                key[n++] = '\n';
+                if (projection_send(&p, key, n)) break;
+            }
+        }
+        if (mrun) {
+            unsigned char samples[MIC_CHUNK], block[258];
+            if (mic_chunk(samples)) {
+                int i;
+                block[0] = 'M'; block[1] = '\n';
+                for (i = 0; i < MIC_CHUNK; i += 256) {
+                    memcpy(block + 2, samples + i, 256);
+                    if (projection_send(&p, block, sizeof block)) goto done;
+                }
+            }
+        }
+        if (talking && aa_uptime() - last_audio > 0.3) { snd_stop(); talking = 0; }
+        if (!linked && aa_uptime() - last_video > 150) break;
+        kind = projection_read(&p, &len);
+        if (kind < 0 || kind == 'E') break;
+        if (!kind) { SLEEP_MS(4); continue; }
+        if (kind == 'M' && mic_prog && !mrun) mic_open();
+        if (kind == 'm') mic_close();
+        if (kind == 'H') { open_view(0); tell_state(0); }
+        if (kind == 'V') {
+            last_video = aa_uptime();
+            if (!linked) {
+#ifdef AA_SCREEN
+                if (screen) fbs_session();
+                if (chip) { livefile_session(); chip_link(1); }
+                if (screen) fbs_grace(12);
+#endif
+                linked = 1;
+                open_view(autostart || wanted || last_video < resume_until);
+                aa_log("wired projection connected");
+            }
+            on_video(p.buf + 4, len);
+        }
+        if (kind == 'A' && linked) {
+            if (!talking) { snd_start(); talking = 1; }
+            last_audio = aa_uptime();
+            on_audio(CH_SPEECH, p.buf + 4, len);
+        }
+    }
+done:
+    mic_close();
+    projection_stop(&p);
+    return rc;
+}
+#endif
+
 int main(int argc, char **argv)
 {
     static char crt[600], key[600];
     const char *certdir = "certs/jvc", *wifi = 0;
+    const char *projection[5] = {0};
     aa_opts_t o; aa_sinks_t s; aa_transport_t t;
     int was_open = 0;
 #ifdef AA_SCREEN
@@ -681,6 +751,11 @@ int main(int argc, char **argv)
     o.dpi = 140;
     for (i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--cert") && i + 1 < argc) certdir = argv[++i];
+#ifdef __QNXNTO__
+        else if (!strcmp(argv[i], "--carplay") && i + 3 < argc) {
+            projection[0] = argv[++i]; projection[1] = argv[++i]; projection[2] = argv[++i];
+        }
+#endif
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc) snprintf(capdir, sizeof capdir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--video") && i + 1 < argc) { if (!strcmp(argv[++i], "-")) vstdout = 1; }
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) o.seconds = atoi(argv[++i]);
@@ -775,8 +850,10 @@ int main(int argc, char **argv)
 #ifdef SIGHUP
     signal(SIGHUP, on_stop_signal);
 #endif
+    if (projection[0] && (no_usb || wifi || aa_wifi_too || !screen || loop)) return 2;
+    if (projection[0]) projection[3] = mic_prog ? "mic" : "silent";
     cmd_listen(port);
-    aa_tls_prepare(o.crt, o.key);        /* now, not when a phone calls: a busy MMI after power-on needs seconds for it */
+    if (!projection[0]) aa_tls_prepare(o.crt, o.key);        /* now, not when a phone calls: a busy MMI after power-on needs seconds for it */
 #ifdef AA_SCREEN
     if (lead_file) { aa_log("picture lead %d from aa-lead (the start script gave %d)", lead_file, lead); lead = lead_file; }
     if (live && livefile_start(live, (o.res == 2 ? 1280 : 800) - o.margin_w, (o.res == 2 ? 720 : 480) - o.margin_h, 30, lead, aa_log)) return 1;
@@ -791,6 +868,13 @@ int main(int argc, char **argv)
         ++n;
         if (n != told) aa_log("=== session %d: waiting for the phone ===", told = n);
         aa_via_wifi = 0;
+#ifndef _WIN32
+        if (projection[0]) {
+            signal(SIGPIPE, SIG_IGN);
+            r = projection_run(projection);
+            goto session_end;
+        }
+#endif
         if (wifi) r = aa_wifi_open(&t, wifi, 5277, 60);
         else if (no_usb) r = aa_wifi_too ? aa_wifi_open(&t, aa_wifi_too, 5277, 60) : (aa_nap(60), -3);
         else { r = aa_usb_open(&t, 60); if (r == -1 && aa_wifi_too && !quit_waiting()) r = aa_wifi_open(&t, aa_wifi_too, 5277, 2); }
@@ -819,6 +903,9 @@ int main(int argc, char **argv)
             if (chip && before) show_page(2, 0);      /* our page is on the screen: say what is going on */
         }
         r = aa_session_run(&o, &s, poll_cmd);
+#ifndef _WIN32
+session_end:
+#endif
 #ifdef AA_SCREEN
         film_pending = 0;
         if (chip || chip_stalled()) chip_link(0);
@@ -830,8 +917,7 @@ int main(int argc, char **argv)
 #ifdef AA_SCREEN
         if (screen) fbs_hide();
 #endif
-        aa_link_free();
-        t.close(t.ctx);
+        if (!projection[0]) { aa_link_free(); t.close(t.ctx); }
         wifi_flag(0);
         aa_log("=== session %d ended: %s ===", n, r == 1 ? "quit" : r == 0 ? "clean" : "phone gone / error");
 #ifndef _WIN32

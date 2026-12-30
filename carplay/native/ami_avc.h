@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 #ifndef AMI_AVC_H
 #define AMI_AVC_H
 /* Single viewer-thread session. Trace contains counts and codec metadata only. */

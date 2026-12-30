@@ -4,16 +4,18 @@
 # timer patch (C:\QNX632-work\work\jitterentropy-library-3.7.0, built byte-identical to their jitter-egd).
 set -eu
 cd "$(dirname "$0")"
-export QNX_HOST='C:\QNX632\host\win32\x86' QNX_TARGET='C:\QNX632\target\qnx6'
-export COMPILER_PATH='C:\QNX632\host\win32\x86\usr\sh-unknown-nto-qnx6.3.0\bin'
-export PATH="$PATH:/c/QNX632/host/win32/x86/usr/bin"
+if [ -z "${QNX_HOST:-}" ]; then
+    export QNX_HOST='C:\QNX632\host\win32\x86' QNX_TARGET='C:\QNX632\target\qnx6'
+    export COMPILER_PATH='C:\QNX632\host\win32\x86\usr\sh-unknown-nto-qnx6.3.0\bin'
+    export PATH="$PATH:/c/QNX632/host/win32/x86/usr/bin"
+fi
 CC="sh-unknown-nto-qnx6.3.0-gcc -ml -m4"
 STRIP=sh-unknown-nto-qnx6.3.0-strip
-MB=../../tools/mbedtls-3.6.7
-PATCH=../../Examples/bmw-cic-androidauto-main/patches/mbedtls-3.6.7-x509-utc-offset.patch
-JE=/c/QNX632-work/work/jitterentropy-library-3.7.0
-JT=/c/QNX632-work/repo/src                  # qnx-jitter-timer.h
-OUT=out/qnx
+MB=${MB:-../../tools/mbedtls-3.6.7}
+PATCH=${PATCH:-../../Examples/bmw-cic-androidauto-main/patches/mbedtls-3.6.7-x509-utc-offset.patch}
+JE=${JE:-/c/QNX632-work/work/jitterentropy-library-3.7.0}
+JT=${JT:-/c/QNX632-work/repo/src}
+OUT=${OUT:-out/qnx}
 mkdir -p $OUT/mbedtls $OUT/jent $OUT/lib/library
 cp $MB/library/x509.c $OUT/lib/library/x509.c
 patch -s -p1 -d $OUT/lib < $PATCH
@@ -46,7 +48,8 @@ for f in swdec/*.c; do $SC -w -c $f -o $OUT/sw/$(basename $f .c).o; done
 SCREEN="fbscreen.c lmfb_qnx.c yuvdraw.c lmshow_qnx.c $OUT/sw/h264bsd_*.o $OUT/sw/fast.o"
 $SC -fno-strict-aliasing -Wall -o $OUT/fbslive test/fbslive.c $SCREEN
 $SC -fno-strict-aliasing -Wall -o $OUT/aa-hu $OUT/aa_pb.o $OUT/aa_link.o $OUT/aa_session.o $OUT/usb_qnx.o $OUT/wifi_link.o $OUT/proc.o $OUT/sound.o $OUT/chipctl.o $OUT/main.o $OUT/narrow.o $OUT/avilive.o $OUT/livefile_qnx.o $OUT/entropy_qnx.o $SCREEN \
-    $OUT/mbedtls/*.o $OUT/jent/*.o -lusbdi -lsocket -lm
+    $OUT/mbedtls/*.o $OUT/jent/*.o -lgcc -lusbdi -lsocket -lm
+if [ "${HU_ONLY:-0}" = 1 ]; then exit 0; fi
 $STRIP $OUT/aa-hu $OUT/fbslive
 ls -la $OUT/aa-hu
 $CC $CF -O2 -o $OUT/narrow_cli test/narrow_cli.c narrow.c

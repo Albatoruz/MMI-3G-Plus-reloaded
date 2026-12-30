@@ -47,3 +47,10 @@ keys, identity files, firmware backups, flash images or session logs.
 
 CarPlay saves three iPhones. Trusting a fourth replaces the oldest pairing.
 Reconnecting a saved iPhone does not change the order.
+
+Local build only. Do not redistribute cp-view or this combined ZIP while
+the GPLv3 decoder and PolyForm Audi code are linked together.
+The resale warning concerns the PolyForm components. See licenses/NOTICE.md,
+licenses/THIRD-PARTY.md and licenses/BMW-NOTICE.txt for attribution and scope.
+source.zip contains the matching sources and offline rebuild instructions
+in README.md. Verify source and binaries with sha256sum -c SHA256SUMS.

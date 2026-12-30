@@ -19,7 +19,7 @@ mkdir -p $R && cd $R || exit 0
 [ -f stop ] && rm stop
 # Wireless (App connect > Setup, "wireless=1" in aa.conf beside aa-disabled): the car's own Bluetooth tells the phone the hotspot (aa-bt, memory only),
 # the phone then calls aa-hu on port 5288. USB keeps working at the same time.
-wifi=
+transport=
 fw() {      # our rule for 5288 in the running rules only; Audi loads its own rules only some time after power-on, and may load them again later
     f=${AASHM:-/dev/shmem}/aa-wifi.pf
     pfctl -sr > $f.now 2> /dev/null
@@ -32,8 +32,12 @@ pass in quick on uap0 inet proto tcp from 192.168.1.96/28 to 192.168.1.1 port = 
     pfctl -sr 2> /dev/null | grep 'label "mmi_aa"' > /dev/null || { pfctl -R -f $f.now > /dev/null 2>&1; rm -f $f.now $f.next; return 1; }
     rm -f $f.now $f.next; return 0
 }
-if grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
-    wifi="--wifi-too listen:5288"
+# Optional separate wired receiver. No identity or pairing state on the card.
+if [ -f $P/aa-carplay ] && [ -x $D/../carplay/mmi-wired ] && [ -r $P/MFI/certificate.p7b ] &&
+   [ -r $P/MFI/identity.pk8 ] && [ -d $P/carplay/lockdown ] && [ -w $P/carplay/lockdown ]; then
+    transport="--carplay $D/../carplay/mmi-wired $P/MFI $P/carplay"
+elif grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
+    transport="--wifi-too listen:5288"
     echo "wireless: waiting for Audi's firewall rules" > $R/aa-wifi.txt
     (   t0=$SECONDS; ok=
         while [ ! -f $R/stop ] && [ ! -f $P/aa-disabled ]; do
@@ -93,7 +97,7 @@ while [ ! -f stop ] && [ ! -f $P/aa-disabled ]; do
     fkb=
     [ -f $P/aa-frame-kb ] && fkb=$(cat $P/aa-frame-kb)
     case "$fkb" in [1-9][0-9]|[1-2][0-9][0-9]) fkb="--frame-kb $fkb" ;; *) fkb= ;; esac
-    $D/aa-hu --screen $chip $snd $mic $wifi $fkb $extra --cert $D/certs/jvc --pages $D/pages.bin --settings $P/aa.conf --capture $R > aa.log 2>&1
+    $D/aa-hu --screen $chip $snd $mic $transport $fkb $extra --cert $D/certs/jvc --pages $D/pages.bin --settings $P/aa.conf --capture $R > aa.log 2>&1
     e=$?
     if [ -n "$chip" ]; then
         # after a crash: aa-chip notices it and puts everything back itself (about 5 s); "off" makes sure
@@ -109,7 +113,7 @@ while [ ! -f stop ] && [ ! -f $P/aa-disabled ]; do
     # the connection broke: a phone that is still plugged in only starts Android Auto again after a USB reset, also after a long session
     grep "phone gone / error" aa.log > /dev/null && grep "session running" aa.log > /dev/null && extra="$extra --usb-reset"
     # keep the end of a broken session: the memory disk is gone after a restart
-    [ $e != 0 ] && grep -v -e "msg=0x000" -e "sound:" aa.log | sed -n -e ':a' -e '$p' -e 'N' -e '41,$D' -e 'ba' > $P/aa-last.log 2> /dev/null
+    [ ! -f $P/aa-carplay ] && [ $e != 0 ] && grep -v -e "msg=0x000" -e "sound:" aa.log | sed -n -e ':a' -e '$p' -e 'N' -e '41,$D' -e 'ba' > $P/aa-last.log 2> /dev/null
     if [ $((SECONDS - t)) -lt 60 ]; then
         fails=$((fails + 1))
         [ $fails -ge 10 ] && exit 1                     # ten short runs in a row: give up until the next start

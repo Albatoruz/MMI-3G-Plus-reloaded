@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
 /* Wired CarPlay. Keep h264bsd for CAVLC. Run c64avc's portable C path for
  * CABAC, with private RAM buffers and no DSP loader, hardware or DMA access. */
 #include <stdarg.h>

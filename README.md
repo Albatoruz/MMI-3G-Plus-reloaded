@@ -17,6 +17,8 @@ Phones it was tested with: a Xiaomi and a Poco.
 
 Samsung: a Galaxy Z Flip6 worked. A Galaxy S25 Ultra was glitchy with v0.3; with v0.4 a tester's S25 Ultra shows a clean picture over USB.
 
+> **Android Auto required notice**
+>
 > **If you bought this software, you have been scammed. It is non-commercial and free for everyone.**
 
 ## What works
@@ -312,6 +314,10 @@ that the speakers produced sound.
 
 ### Build the CarPlay SD card
 
+**Local builds only for now.** The viewer links GPLv3 decoder code with
+PolyForm Noncommercial display and camera code. Do not publish the combined
+ZIP or `cp-view` until that conflict is resolved. See [Licence](#licence).
+
 Build the **combined menu** for a 9411 MMI 3G Plus with
 [`build-sd.sh`](build-sd.sh). The script initializes the BMW submodule and
 its wired dependencies, applies the Audi patch in a temporary directory,
@@ -346,6 +352,36 @@ From the Audi project root, run
 The outputs are **`out/ami-sd-menu.zip`** and **`out/carplay-recovery.zip`**.
 A successful build replaces the previous ZIPs. Keep each pair together. Once the pinned submodules are available locally, you can
 rebuild offline. The script leaves the patch out of the submodule working tree.
+
+#### Rebuild the packaged binaries offline
+
+The SD ZIP includes `licenses/`, `SHA256SUMS` and `source.zip`. The latter
+contains the source snapshot used for compilation, including BMW and dependency
+revisions in `REVISIONS.txt`, the unmodified upstream inputs, the Audi patch,
+build scripts and SD installer templates. Run these commands on Linux from
+the extracted card directory, with the same QNX environment loaded. Use a
+fresh directory outside the SD card for the sources.
+
+```sh
+sha256sum -c SHA256SUMS
+unzip source.zip -d ../mmi-source
+bash ../mmi-source/carplay/build-binaries.sh
+cmp bin/mmi-wired ../mmi-source/out/binaries/mmi-wired
+cmp bin/cp-view ../mmi-source/out/binaries/cp-view
+```
+
+The binary build uses Git to apply the patch locally. No repository checkout,
+network access, Apple credentials or Android Auto installer is needed for
+this step. Toolchain differences can change the binary hashes. To regenerate
+the SD payload from this snapshot, run the following from the extracted
+source directory, supplying the original installer's extracted directory.
+
+```sh
+python3 carplay/tester/make_sd_menu.py out/binaries/cp-view out/binaries/mmi-wired /path/to/install-card out/card
+```
+
+Use the Git checkout and `build-sd.sh` for the complete ZIP packaging step.
+Keep the matching source and notices with any GPL binaries you distribute.
 
 #### 3. Extract and check the card
 
@@ -415,6 +451,3 @@ What changed when: [CHANGELOG.md](CHANGELOG.md).
 
 **No Audi, QNX or Google files, certificates or keys are in this repository. Please never add any.**
 
-## Licence
-**Free for non-commercial use:** [PolyForm Noncommercial 1.0.0](LICENSE.md). You may use, change and share it, but not sell it or use it commercially.
-Pass on the [notices](NOTICE.md) with every copy. Parts from others keep their own licences, see [THIRD-PARTY.md](THIRD-PARTY.md).

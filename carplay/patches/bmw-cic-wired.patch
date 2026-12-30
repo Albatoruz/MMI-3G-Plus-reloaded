@@ -1,3 +1,11 @@
+SPDX-License-Identifier: GPL-3.0-only
+Audi MMI wired CarPlay port, modified 2026-12-30.
+Based on CPL-CIC_Plugin, Copyright (C) 2026 CPL-CIC_Plugin contributors.
+The Audi modifications in this patch are licensed under GNU GPL version 3.
+See carplay/LICENSE and third_party/bmw-cic-mmi/NOTICE.
+Changes include the QNX receiver, USB transport, phone profiles, decoder
+compatibility and simulated phone tests.
+
 diff --git a/com/c64avc/src/c64avc_cabac.c b/com/c64avc/src/c64avc_cabac.c
 index 78ac19b..2e12acf 100644
 --- a/com/c64avc/src/c64avc_cabac.c

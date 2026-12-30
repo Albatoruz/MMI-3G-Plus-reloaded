@@ -24,5 +24,7 @@ Changes that remove, hide or weaken this notice are not accepted, see [NOTICE.md
 
 ## Whose code
 Only send code you wrote or may pass on, and name its source and licence in [THIRD-PARTY.md](THIRD-PARTY.md). Projects without a licence: facts only,
-no copied code. Code under the GPL cannot be mixed in, because parts of this project are for non-commercial use only.
-What you contribute is shared under the project's licence, [PolyForm Noncommercial 1.0.0](LICENSE.md).
+no copied code. Keep GPL code out of PolyForm programs and PolyForm code out of GPL programs.
+Contributions follow the licence of the component they modify. Android Auto
+uses [PolyForm Noncommercial 1.0.0](LICENSE.md). The BMW-derived CarPlay
+patch uses [GPLv3](carplay/LICENSE). See [NOTICE.md](NOTICE.md) for scope.
