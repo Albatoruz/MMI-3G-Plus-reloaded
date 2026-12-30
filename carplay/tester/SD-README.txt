@@ -44,3 +44,6 @@ to erase them before transferring the vehicle. Keep flash backups private.
 
 Verify Audi menu and camera operation before driving. Never share private
 keys, identity files, firmware backups, flash images or session logs.
+
+CarPlay saves three iPhones. Trusting a fourth replaces the oldest pairing.
+Reconnecting a saved iPhone does not change the order.

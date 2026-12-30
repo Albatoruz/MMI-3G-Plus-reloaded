@@ -15,7 +15,8 @@ mount | grep ' /fs/tmpfs ' >/dev/null || fail "RAM filesystem unavailable"
 # in RAM. Never copy a process list, firmware, identity or raw session log.
 boot_snapshot() (
     D=/mnt/mediadisk/mmi-carplay-wired
-    W=$RAM/mmi-cp-watch-v7
+    W=$RAM/mmi-cp-watch-v8
+    [ -d "$W" ] || W=$RAM/mmi-cp-watch-v7
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v6
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v5
     [ -d "$W" ] || W=$RAM/mmi-cp-watch-v4
@@ -32,8 +33,8 @@ boot_snapshot() (
     }
     check active-startup matches /lsd/lsd.sh /mnt/efs-system/lsd/lsd.sh
     check legacy-hook grep -q '^# MMI-wired-v2' /lsd/lsd.sh
-    check previous-hook grep -q '^# MMI-wired-v6' /lsd/lsd.sh
-    check current-hook grep -q '^# MMI-wired-v7' /lsd/lsd.sh
+    check previous-hook grep -q '^# MMI-wired-v7' /lsd/lsd.sh
+    check current-hook grep -q '^# MMI-wired-v8' /lsd/lsd.sh
     check original-hook grep -q '^# MMI-wired-v1' /lsd/lsd.sh
     check back-seen test -f "$W/back-seen"
     if [ -f "$W/back-state" ]; then

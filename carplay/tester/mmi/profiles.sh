@@ -17,7 +17,7 @@ profile_known() {
         [ -e "$entry" ] || continue
         case "${entry#"$profiles"/}" in
             lockdown) [ -d "$entry" ] || return 1; continue ;;
-            owner|airplay-identity|airplay-identity.new|airplay-pairings|airplay-pairings.new|lockdown/SystemBUID|lockdown/SystemBUID.new) ;;
+            owner|airplay-identity|airplay-identity.new|airplay-pairings|airplay-pairings.new|lockdown/SystemBUID|lockdown/SystemBUID.new|lockdown/phones|lockdown/phones.new) ;;
             lockdown/*.plist|lockdown/*.plist.new)
                 phone=${entry##*/}
                 phone=${phone%.new}

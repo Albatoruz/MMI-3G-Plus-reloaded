@@ -144,6 +144,12 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && {
     else:
         manager=manager.replace("3939019706 3794",cksum(v6))
     old_starts.append(v6)
+    v7=Path(__file__).with_name("boot-v7.fixture").read_text().replace("@START@","1415930158 4888").encode()+factory
+    if real:
+        assert cksum(v7)=="144515680 3794"
+    else:
+        manager=manager.replace("144515680 3794",cksum(v7))
+    old_starts.append(v7)
     for name in ("installed.sh","boot-hook.sh"):
         f=sd/name
         before=cksum(f.read_bytes())
@@ -191,6 +197,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && {
     assert (profiles/"lockdown/phone-A.plist").read_text()=="dummy-A\n"
     assert all(not f.stat().st_mode & 0o077 for f in [profiles,*profiles.rglob("*")])
     (profiles/"lockdown/phone-B.plist").write_text("dummy-B")
+    (profiles/"lockdown/phones").write_text("phone-A\nphone-B\n")
     saved={f:f.read_bytes() for f in profiles.rglob("*") if f.is_file()}
     # Clear all volatile state and verify a second launch finds both phones.
     report.unlink()
@@ -227,13 +234,13 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && {
     del env["FAIL_MV"]
     assert all(f.read_bytes()==contents for f,contents in saved.items())
     if not real:
-        stale=ram/"mmi-cp-watch-v6"
+        stale=ram/"mmi-cp-watch-v7"
         stale.mkdir()
         (stale/"phase").write_text("listening")
         sd.rename(root/"disconnected")
         app.rename(disk/"delayed")
         subprocess.run(["bash",start],env=env,cwd=root,check=True,timeout=2)
-        watch=ram/"mmi-cp-watch-v7"
+        watch=ram/"mmi-cp-watch-v8"
         for _ in range(40):
             if (watch/"phase").exists() and (watch/"phase").read_text().strip()=="waiting-media":
                 break
@@ -244,7 +251,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && {
         assert (root/"original-started").exists()
         assert (stale/"phase").read_text()=="listening"
         for _ in range(80):
-            trace=ram/"mmi-cp-watch-v7/carplay.log"
+            trace=ram/"mmi-cp-watch-v8/carplay.log"
             if trace.exists() and "projected\nSession completed" in trace.read_text() and not (ram/"mmi-cp-test").exists():
                 break
             time.sleep(.05)
@@ -341,7 +348,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && {
         assert "listener running" in marker.read_text()
         assert (watch/"waiter").read_bytes()==viewer
         assert (watch/"start.sh").read_bytes()==(app/"installed.sh").read_bytes()
-        assert (ram/"mmi-cp-watch-v7.previous/waiter").read_bytes()==b"old viewer"
+        assert (ram/"mmi-cp-watch-v8.previous/waiter").read_bytes()==b"old viewer"
         for _ in range(80):
             if (profiles/"lockdown/phone-A.plist").exists() and not (ram/"mmi-cp-test").exists():
                 break
@@ -359,7 +366,7 @@ test -f wait.bin && test -s "$MMI_CP_DISPLAY" && {
     act("rescue")
     assert start.read_bytes()==factory and not list(disk.iterdir())
     print("PASS recovery from an interrupted directory swap")
-    print("PASS ten previous releases, same-version reinstall, rollback, identity and recovery")
+    print("PASS eleven previous releases, same-version reinstall, rollback, identity and recovery")
     print("PASS firmware guard, failed copy, install, conflict, restore and recovery")
 
 

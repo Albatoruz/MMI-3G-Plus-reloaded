@@ -287,10 +287,15 @@ profiles` and `USB cached pairing loaded` in the session report. Treat the
 directory and any flash backup containing it as private. Use the matching
 removal card to delete saved profiles before transferring the car.
 
-**TODO** — Limit the number of saved iPhone profiles so pairing new phones
-cannot fill the MMI’s persistent settings partition. Add a way to forget
-individual phones and check available space before saving a new record.
-The current build does not cap the number of USB trust records.
+CarPlay saves up to **three iPhones**. Accepting USB Trust for a fourth
+replaces the first phone you paired. Reconnecting or renewing trust for
+a saved phone keeps its place in line. A removed phone can pair again.
+The first connection after upgrading from the uncapped version keeps the
+three most recently modified USB records, breaking ties by filename.
+The separate AirPlay list also keeps up to three entries in pairing order.
+
+**TODO** — Add a way to forget individual phones and check available space
+before saving a new record.
 
 ### Connection troubleshooting
 
