@@ -1,6 +1,7 @@
 /* NCM bulk-pipe adapter (QNX libusbdi). See cp_usb_ncm.h. Our own code. */
 #include "cp_usb_ncm.h"
 #include "cp_usb_rx.h"
+#include "../cp_note.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -27,12 +28,14 @@ static int ncm_write(void *ctx, const uint8_t *buf, size_t len)
     while (off < len) {
         _uint32 st = 0, got = 0;
         size_t n = len - off;
-        int rc;
+        int rc; time_t t0;
         if (n > BOUNCE) n = BOUNCE;
         memcpy(m->outbuf, buf + off, n);
         usbd_setup_bulk(m->out_urb, URB_DIR_OUT, m->outbuf, (_uint32)n);
+        t0 = time(0);
         rc = usbd_io(m->out_urb, m->out, 0, 0, 10000);
         usbd_urb_status(m->out_urb, &st, &got);
+        if (time(0) - t0 > 2 || rc != 0 || got != n) { static int said; if (said++ < 40) cp_note("USB network: sending %u bytes took %ld s, code %d, status %x, %u sent", (unsigned)n, (long)(time(0) - t0), rc, (unsigned)st, (unsigned)got); }
         if (rc != 0 || got != n) return -1;
         off += n;
     }

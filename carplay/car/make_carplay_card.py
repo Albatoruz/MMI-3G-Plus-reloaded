@@ -42,13 +42,16 @@ IN THE CAR (parked, ignition on, better with a charger; never while driving)
 2. Switch the MMI on and wait 3 minutes. The iPhone is not plugged in yet.
 3. Insert the card. When "Starting CarPlay" shows, unlock the iPhone and plug it into the AMI cable.
    Tap Trust and allow CarPlay if it asks. Keep it unlocked. Do not use reverse, the camera or App Connect.
-4. CarPlay runs for up to 15 minutes. To stop earlier, unplug the iPhone. LEAVE THE CARD IN until "Finished" appears: the log is
-   written then. Take the card out.
+4. CarPlay runs for up to 15 minutes. To stop earlier, unplug the iPhone. LEAVE THE CARD IN until "Finished" appears.
+   Then take it out. If the MMI hangs or restarts: what happened until then is on the card, send it all the same.
 5. RESTART THE MMI AND CHECK THE REVERSING CAMERA BEFORE YOU DRIVE.
 
 SEND BACK
-- the folder "logs" (RESULT.txt says how far it got, stack.txt how), NOT the carplay folder with your files
-- iPhone model, iOS version, which cable, what both screens showed; a short video of the picture if there is one
+- the whole folder "logs", NOT the carplay folder with your files. In it, for each run:
+    RESULT.txt    how far it got, iPhone model and iOS version       stack.txt   every step of CarPlay with its time, and why one failed
+    log.txt       what the card did                                  1-, 2-, 3-  what the MMI itself said before, during and at the end
+    appconnect-*  Android Auto's own log, if it is installed
+- which cable, what both screens showed; a short video of the picture if there is one
 
 PRIVACY: addresses, serial numbers, e-mail and the iPhone's name are hidden before anything is written. Have a look before you send it.
 No warranty. The licences are in the folder "licences".
@@ -77,7 +80,7 @@ def main():
     w("run.sh", text("run.sh", {"VERSION": v}))
     w("common.sh", text("common.sh", {}))
     q = os.path.join(CP, "src", "out", "qnx")
-    for n, p in (("cp-stack", q + "/cp-stack"), ("cp-chip", q + "/cp-chip"), ("cp-dsp", q + "/cp-dsp"), ("cp-show", os.path.join(CP, "iphone-card", "out", "mmi", "iphone-show"))):
+    for n, p in (("cp-stack", q + "/cp-stack"), ("cp-chip", q + "/cp-chip"), ("cp-dsp", q + "/cp-dsp"), ("cp-show", os.path.join(CP, "iphone-card", "out", "mmi", "iphone-show")), ("cp-usb", os.path.join(CP, "iphone-card", "out", "mmi", "iphone-usb"))):
         b = aa.rd(p)
         if b[:4] != b"\x7fELF" or b[18:20] != b"\x2a\x00":
             aa.stop(n + " is not a program for the MMI (run src/build-qnx.sh first)")

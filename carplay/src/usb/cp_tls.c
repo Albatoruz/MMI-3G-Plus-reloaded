@@ -9,6 +9,7 @@
  * Auto); no platform entropy is used.
  */
 #include "cp_tls.h"
+#include "../cp_note.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,7 @@ struct cp_tls *cp_tls_start(const struct cp_tls_io *io, const unsigned char *cer
                             const unsigned char *key, size_t key_len, int timeout_ms)
 {
     struct cp_tls *t;
+    const char *at = "random numbers";
     int rc;
     if (!io || !io->write || !io->read) return NULL;
     t = calloc(1, sizeof *t);
@@ -65,12 +67,12 @@ struct cp_tls *cp_tls_start(const struct cp_tls_io *io, const unsigned char *cer
     rc = mbedtls_ctr_drbg_seed(&t->drbg, cp_entropy, NULL, (const unsigned char *)"cp-tls", 6);
     if (rc) goto fail;
     /* PEM buffers must include the terminating NUL in the length mbed TLS is given. */
-    rc = mbedtls_x509_crt_parse(&t->cert, cert, cert_len + 1);
+    at = "our certificate"; rc = mbedtls_x509_crt_parse(&t->cert, cert, cert_len + 1);
     if (rc) goto fail;
-    rc = mbedtls_pk_parse_key(&t->key, key, key_len + 1, NULL, 0, mbedtls_ctr_drbg_random, &t->drbg);
+    at = "our key"; rc = mbedtls_pk_parse_key(&t->key, key, key_len + 1, NULL, 0, mbedtls_ctr_drbg_random, &t->drbg);
     if (rc) goto fail;
 
-    rc = mbedtls_ssl_config_defaults(&t->conf, MBEDTLS_SSL_IS_CLIENT,
+    at = "settings"; rc = mbedtls_ssl_config_defaults(&t->conf, MBEDTLS_SSL_IS_CLIENT,
                                      MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     if (rc) goto fail;
     mbedtls_ssl_conf_authmode(&t->conf, MBEDTLS_SSL_VERIFY_NONE);   /* peer pinned by pairing */
@@ -84,11 +86,14 @@ struct cp_tls *cp_tls_start(const struct cp_tls_io *io, const unsigned char *cer
     if (rc) goto fail;
     mbedtls_ssl_set_bio(&t->ssl, t, bio_send, NULL, bio_recv_to);
 
+    at = "handshake";
     while ((rc = mbedtls_ssl_handshake(&t->ssl)) != 0)
         if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) goto fail;
+    cp_note("TLS: up, %s", mbedtls_ssl_get_ciphersuite(&t->ssl));
     return t;
 
 fail:
+    cp_note("TLS: failed at %s, code -0x%04x", at, (unsigned)-rc);
     cp_tls_free(t);
     return NULL;
 }

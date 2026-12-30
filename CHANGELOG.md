@@ -4,6 +4,11 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## Branch `carplay`, 2026-12-30: more complete logs from the CarPlay test card (in development, no release)
+- The log is saved to the card while CarPlay runs, so it is kept if the MMI hangs or the card is taken out early (PC)
+- Every step has its time and a failed one its reason; also iPhone model and iOS version, processor load, decoder counters, the MMI's own
+  messages and Android Auto's log. Addresses, serial numbers, e-mails and the phone's name are hidden (PC)
+
 ## Branch `carplay`, 2026-12-30: Apple CarPlay over the cable, first upload (in development, no release)
 - The connection, pairing and picture path are built and pass on a PC with a stand-in iPhone (PC). **Never run with a real iPhone**
 - Own H.264 High decoder on the MMI's video chip: a test film played at 22 to 23 pictures a second (car); a faster version since (PC)

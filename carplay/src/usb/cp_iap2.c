@@ -1,5 +1,6 @@
 /* iAP2 link layer. See cp_iap2.h. Our own code. */
 #include "cp_iap2.h"
+#include "../cp_note.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -113,19 +114,20 @@ struct cp_iap2 *cp_iap2_open(const struct cp_iap2_io *io, int timeout_ms)
     syn[n++] = CP_IAP2_CONTROL_SESSION; syn[n++] = SESS_CONTROL; syn[n++] = 0x02;
     syn[n++] = CP_IAP2_EA_SESSION;      syn[n++] = SESS_EA;      syn[n++] = 0x01;
 
-    if (h->io.write(h->io.ctx, MARKER, sizeof MARKER) != 0) { free(h); return NULL; }
+    if (h->io.write(h->io.ctx, MARKER, sizeof MARKER) != 0) { cp_note("iAP2: greeting not sent"); free(h); return NULL; }
     if (send_pkt(h, CTL_SYN, 0, syn, n) != 0) { free(h); return NULL; }
     h->tx_seq++;                               /* the SYN consumes a sequence number */
 
     for (tries = 0; tries < 8; tries++) {
         pn = sizeof pl;
-        if (read_pkt(h, timeout_ms, &ctl, &sess, pl, &pn) < 0) { free(h); return NULL; }
+        if (read_pkt(h, timeout_ms, &ctl, &sess, pl, &pn) < 0) { cp_note("iAP2: no iAP2 packet in what the iPhone sent"); free(h); return NULL; }
         if ((ctl & CTL_SYN) && (ctl & CTL_ACK)) break;
         ctl = 0;
     }
-    if (!((ctl & CTL_SYN) && (ctl & CTL_ACK))) { free(h); return NULL; }
+    if (!((ctl & CTL_SYN) && (ctl & CTL_ACK))) { cp_note("iAP2: the iPhone did not agree to a link (%d tries)", tries); free(h); return NULL; }
 
     h->no_acks = pn >= 10 && pl[9] == 0;
+    cp_note("iAP2: link agreed, version %u, packets up to %u bytes%s", pn ? pl[0] : 0, pn >= 4 ? get16(pl + 2) : 0, h->no_acks ? ", no acknowledgements" : "");
     if (send_pkt(h, CTL_ACK, 0, NULL, 0) != 0) { free(h); return NULL; }  /* finish the handshake */
     return h;
 }
@@ -146,7 +148,7 @@ int cp_iap2_recv(struct cp_iap2 *h, uint8_t *session, uint8_t *buf, size_t maxle
         size_t pn = maxlen;
         int r = read_pkt(h, timeout_ms, &ctl, &sess, buf, &pn);
         if (r <= 0) return r;                  /* 0 timeout, <0 framing error */
-        if (ctl & CTL_RST) return -1;
+        if (ctl & CTL_RST) { cp_note("iAP2: the iPhone reset the link"); return -1; }
         if (pn == 0) continue;                 /* a pure ACK: keep waiting for data */
         if (session) *session = sess;
         if (!h->no_acks) send_pkt(h, CTL_ACK, 0, NULL, 0);      /* acknowledge the data we received */

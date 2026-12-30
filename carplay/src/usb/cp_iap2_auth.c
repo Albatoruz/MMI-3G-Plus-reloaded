@@ -1,6 +1,7 @@
 /* iAP2 identification + authentication. See cp_iap2_auth.h. Our own code. */
 #include "cp_iap2_auth.h"
 #include "cp_iap2_msg.h"
+#include "../cp_note.h"
 
 #include <string.h>
 
@@ -73,6 +74,17 @@ static int send_response(struct cp_iap2 *link, struct cp_mfi *mfi,
     return cp_iap2_send(link, CP_IAP2_CONTROL_SESSION, msg, n);
 }
 
+/* which parts of our introduction the phone did not like: numbers only */
+static void rejected(const uint8_t *b, size_t n)
+{
+    char t[200]; size_t i = 6, k = 0, l; t[0] = 0;
+    while (i + 4 <= n && k < sizeof t - 40) {
+        l = (size_t)(b[i] << 8 | b[i + 1]); if (l < 4 || i + l > n) break;
+        k += (size_t)snprintf(t + k, sizeof t - k, " %u (%u bytes)", b[i + 2] << 8 | b[i + 3], (unsigned)(l - 4)); i += l;
+    }
+    cp_note("iAP2: the iPhone REJECTED our introduction, parts:%s", t[0] ? t : " none named");
+}
+
 int cp_iap2_authenticate(struct cp_iap2 *link, struct cp_mfi *mfi, int usb_iface, int timeout_ms)
 {
     uint8_t buf[MSGBUF];
@@ -83,32 +95,38 @@ int cp_iap2_authenticate(struct cp_iap2 *link, struct cp_mfi *mfi, int usb_iface
         uint8_t session = 0;
         uint16_t id = 0;
         int n = cp_iap2_recv(link, &session, buf, sizeof buf, timeout_ms);
-        if (n <= 0) return -1;                       /* timeout or link error */
+        if (n <= 0) { cp_note("iAP2: %s, %s", n ? "link lost" : "no message in time", identified ? "after the introduction was accepted" : "before the introduction was accepted"); return -1; }
         if (session != CP_IAP2_CONTROL_SESSION) continue;
-        if (iap2_msg_id(buf, (size_t)n, &id) != 0) continue;
+        if (iap2_msg_id(buf, (size_t)n, &id) != 0) { cp_note("iAP2: a message of %d bytes we do not understand", n); continue; }
+        cp_note("iAP2 <= id 0x%04X (%d bytes)", id, n);
 
         switch (id) {
         case IAP2_StartIdentification:
-            if (send_identification(link, usb_iface) != 0) return -1;
+            if (send_identification(link, usb_iface) != 0) { cp_note("iAP2: introduction not sent"); return -1; }
+            cp_note("iAP2 => introduction sent (USB interface %d)", usb_iface);
             break;
         case IAP2_IdentificationAccepted:
             identified = 1;
             break;
         case IAP2_IdentificationRejected:
+            rejected(buf, (size_t)n);
             return -1;
         case IAP2_RequestAuthenticationCertificate:
             if (!identified) break;
-            if (send_certificate(link, mfi) != 0) return -1;
+            if (send_certificate(link, mfi) != 0) { cp_note("iAP2: certificate not sent"); return -1; }
+            cp_note("iAP2 => certificate sent (%u bytes)", (unsigned)mfi->certificate_len);
             break;
         case IAP2_RequestAuthenticationChallengeResponse: {
             size_t clen = 0;
             const uint8_t *ch = iap2_msg_param(buf, (size_t)n, IAP2_P_Blob, &clen);
-            if (!ch || send_response(link, mfi, ch, clen) != 0) return -1;
+            if (!ch || send_response(link, mfi, ch, clen) != 0) { cp_note("iAP2: could not answer the question of %u bytes", (unsigned)clen); return -1; }
+            cp_note("iAP2 => question of %u bytes signed and answered", (unsigned)clen);
             break;
         }
         case IAP2_AuthenticationSucceeded:
             return 0;
         case IAP2_AuthenticationFailed:
+            cp_note("iAP2: APPLE REFUSED THE IDENTITY");
             return -1;
         default:
             break;                                   /* ignore anything else for now */

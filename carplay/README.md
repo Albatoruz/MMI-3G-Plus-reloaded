@@ -49,7 +49,7 @@ yourself; the tests against Audi's chip program need your own firmware. None of 
 ## The CarPlay test card
 `car/make_carplay_card.py` makes a folder with `card/`, `identity/` and `MAKE-CARPLAY-CARD.bat`. The tester puts their own two files into `identity`,
 double-clicks the `.bat`, and gets a finished SD card. In the car, inserting the card starts CarPlay straight away. It checks the software version and the
-video chip first, stops Audi's iPod driver for that session, and puts Audi's decoder back at the end. The log hides addresses, serial
+video chip first, stops Audi's iPod driver for that session, and puts Audi's decoder back at the end. The log is saved while it runs. It hides addresses, serial
 numbers, e-mail and the phone's name. **Parked only; restart the MMI and check the reversing camera before you drive.**
 
 ## Licence

@@ -1,5 +1,6 @@
 /* lockdown client over usbmux. See cp_lockdown.h. Our own code. */
 #include "cp_lockdown.h"
+#include "../cp_note.h"
 #include "cp_pair.h"
 #include "cp_tls.h"
 
@@ -227,6 +228,7 @@ const char *lockdown_pair(struct lockdown *ld, const char *system_buid, struct p
         }
         snprintf(err, sizeof err, "%s", e);
         pl_free(reply);
+        if (strcmp(err, "PairingDialogResponsePending") || !elapsed) cp_note("Trust: the iPhone says %s", err);
         /* The phone is still showing its prompt: wait and ask again, until we run out of time. */
         if (!strcmp(err, "PairingDialogResponsePending") && elapsed < total_ms) {
             cp_sleep(PAIR_POLL_MS);
@@ -277,6 +279,7 @@ int lockdown_start_service(struct lockdown *ld, const char *service, uint16_t *p
     reply = lockdown_call(ld, req, timeout_ms);
     pl_free(req);
     if (!reply) return -1;
+    if (pl_get_string(reply, "Error")) cp_note("the iPhone refused the service: %s", pl_get_string(reply, "Error"));
     if (pl_get_string(reply, "Error") || pl_get_int(reply, "Port", &p) != 0 || p <= 0 || p > 65535) {
         pl_free(reply);
         return -1;

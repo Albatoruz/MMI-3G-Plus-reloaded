@@ -42,6 +42,33 @@
 #include <string.h>
 #include <pthread.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <time.h>
+#include <devctl.h>
+#include <sys/procfs.h>
+
+/* every line of the log begins with the seconds since the MMI started: the same clock in all parts, not moved when the MMI sets its time */
+static int stamped(const char *f, ...)
+{
+    static int inside; char b[600]; va_list v; struct timespec t; va_start(v, f); vsnprintf(b, sizeof b, f, v); va_end(v);
+    clock_gettime(CLOCK_MONOTONIC, &t); if (inside) fputs(b, stdout); else fprintf(stdout, "[%7.2f] %s", t.tv_sec + t.tv_nsec / 1e9, b);
+    inside = b[0] && b[strlen(b) - 1] != '\n'; return 0;
+}
+#define printf stamped
+
+/* how busy the MMI's processor was since the last call (procnto's idle thread), and this program's part. As Android Auto measures it. */
+static void load(void)
+{
+    static uint32_t last; static unsigned long long idle0, own0; static int f1 = -1, f2 = -1; procfs_status st; procfs_info pi; char p[40]; uint32_t t = sys_now(); double d;
+    if (f1 < 0) f1 = open("/proc/1/as", O_RDONLY);
+    if (f2 < 0) { snprintf(p, sizeof p, "/proc/%d/as", (int)getpid()); f2 = open(p, O_RDONLY); }
+    memset(&st, 0, sizeof st); st.tid = 1; memset(&pi, 0, sizeof pi);
+    if (f1 < 0 || f2 < 0 || devctl(f1, DCMD_PROC_TIDSTATUS, &st, sizeof st, 0) || devctl(f2, DCMD_PROC_INFO, &pi, sizeof pi, 0)) return;
+    d = (t - last) * 1e6;
+    if (last && d > 0) printf("load: the MMI's processor busy %.0f%%, this program %.0f%% (last %u s)\n", 100 - 100 * (double)(st.sutime - idle0) / d, 100 * (double)(pi.utime + pi.stime - own0) / d, (unsigned)(t - last) / 1000);
+    idle0 = st.sutime; own0 = pi.utime + pi.stime; last = t;
+}
 
 /* Where the user places their MFi identity on the car for a development test. The files are NEVER
  * committed, never built into this binary, and never shipped on a card image: the user copies
@@ -120,11 +147,19 @@ static void run_network(struct cp_usb *u, const struct cp_usb_result *res, struc
 /* ---- the session: one loop feeds lwIP, the AirPlay channels and the video chip; a second thread keeps the iAP2 link served ---- */
 static struct {
     struct cp_netif *netif; struct cp_iap2 *link; struct cp_carplay_target to; struct cp_apserver srv; struct airplay ap; struct ap_pair pair; struct ap_media media;
-    volatile int connected, quit; int video, showing, gone; uint32_t asked, said, shown; unsigned long was, dead; uint32_t end;
+    volatile int connected, quit; int video, showing, gone; uint32_t asked, said, shown; unsigned long was, dead; uint32_t end, beat;
 } S;
-static void apline(const char *l) { printf("[%7.2f] AirPlay: %s\n", sys_now() / 1000.0, l); }
+static void apline(const char *l) { printf("AirPlay: %s\n", l); }
 static void picture(void *c, const uint8_t *b, int n, int conf)
 { (void)c; (void)conf; if (!S.video) return; if (!S.showing) { S.showing = 1; cp_vcar_show(1); } if (cp_vcar_push(b, n)) S.video = 0; }
+/* what our decoder on the chip counted */
+static void chip_line(void)
+{
+    struct cpd_stat c;
+    if (cpd_car_status(&c)) { printf("decoder: no answer from the video chip\n"); return; }
+    printf("decoder: opened %u, calls %u, pictures %u, repeats %u, errors %u (last %x), cut %u, clocks last %u most %u, memory %u, largest free %u, stage %u, cached %u\n",
+           c.opened, c.calls, c.pictures, c.repeats, c.errors, c.last_error, c.cut, c.clocks_last, c.clocks_most, c.memory, c.pool_free, c.stage, c.cached);
+}
 static void session_pump(void *ctx)
 {
     int i, r = 0; uint32_t now; (void)ctx;
@@ -140,16 +175,22 @@ static void session_pump(void *ctx)
     }
     if (S.media.sc && now - S.said > 5000) {
         struct cpd_stat st; unsigned long d = S.media.pictures - S.was;
-        printf("[%7.2f] from the phone: %lu pictures (%lu.%lu a second), %lu bad", now / 1000.0, S.media.pictures, S.said ? d * 1000 / (now - S.said) : 0, S.said ? d * 10000 / (now - S.said) % 10 : 0, S.media.bad);
+        printf("from the phone: %lu pictures (%lu.%lu a second), %lu bad", S.media.pictures, S.said ? d * 1000 / (now - S.said) : 0, S.said ? d * 10000 / (now - S.said) % 10 : 0, S.media.bad);
         if (S.video && !cpd_car_status(&st)) printf("; chip: %u decoded, %u repeats, %u errors, %u.%u M clocks a picture", st.pictures - st.repeats, st.repeats, st.errors, cpd_avg(&st) / 10, cpd_avg(&st) % 10);
         printf("\n"); S.said = now; S.was = S.media.pictures;
+    }
+    if (now - S.beat > 30000) {
+        S.beat = now; load();
+        printf("state: AirPlay %s, paired %s, screen stream %s, %lu pictures, %lu sound packets, network %u frames sent\n", S.connected ? "connected" : "not connected",
+               S.pair.nphone ? "yes" : "no", S.media.sc ? "open" : "not open", S.media.pictures, S.media.sound_packets, S.netif->tx_frames);
+        if (S.showing) chip_line();
     }
     if (S.gone || (int32_t)(now - S.end) >= 0) S.srv.stop = 1;
 }
 static void on_connect(void *c, const ip_addr_t *p) { (void)c; S.connected = 1; S.media.phone = *p; printf("DONE: the iPhone reached the AirPlay control server\n"); }
 /* What the iPhone asks: method, address, kind and length only, never the content. */
 static void airplay_trace(void *t, const struct cp_rtsp_req *q)
-{ (void)t; if (strstr(q->uri, "/feedback")) return; printf("[%7.2f] AirPlay <= %s %s (%s, %u bytes)\n", sys_now() / 1000.0, q->method, q->uri, q->content_type[0] ? q->content_type : "-", (unsigned)q->body_len); }
+{ (void)t; if (strstr(q->uri, "/feedback")) return; printf("AirPlay <= %s %s (%s, %u bytes)\n", q->method, q->uri, q->content_type[0] ? q->content_type : "-", (unsigned)q->body_len); }
 /* the link has to be answered while AirPlay runs; and no AirPlay connection after 5 s: the start message once more, three times at most */
 static void *serve_iap2(void *x)
 {
@@ -166,7 +207,7 @@ static const char *env(const char *n, const char *d) { const char *v = getenv(n)
 static void run_airplay(struct cp_netif *netif, struct cp_iap2 *link, struct cp_mfi *mfi)
 {
     static char ip[48]; pthread_t th; int started, served = 0, thread = 0, fps = atoi(env("CP_FPS", "25")); const char *dir = env("CP_VIDEO", "");
-    memset(&S, 0, sizeof S); S.netif = netif; S.link = link; S.end = sys_now() + 1000 * atoi(env("CP_SECONDS", "300"));
+    memset(&S, 0, sizeof S); load(); S.beat = sys_now(); S.netif = netif; S.link = link; S.end = sys_now() + 1000 * atoi(env("CP_SECONDS", "300"));
     { uint32_t t = sys_now(); if (ap_pair_init(&S.pair, 0, mfi)) { printf("no identity for AirPlay\n"); return; } printf("AirPlay identity made in %u ms\n", (unsigned)(sys_now() - t)); }
     if (*dir) {
         char pl[200], bl[200], de[200]; snprintf(pl, sizeof pl, "%s/cp-chip", dir); snprintf(bl, sizeof bl, "%s/blank25.mp4", dir); snprintf(de, sizeof de, "%s/cpdsp.bin", dir);
@@ -184,7 +225,8 @@ static void run_airplay(struct cp_netif *netif, struct cp_iap2 *link, struct cp_
     while (!S.srv.stop) { int n = cp_apserver_run(&S.srv, 30000); if (n > 0) { served += n; S.connected = 0; printf("AirPlay connection ended after %d requests\n", n); } }
     printf("SESSION: %d requests, paired %s, %lu pictures from the phone, %lu bad, %lu sound packets (not played yet), picture on the screen: %s\n", served, S.pair.nphone ? "yes" : "no", S.media.pictures, S.media.bad, S.media.sound_packets, S.shown ? "yes" : "no");
 out:
-    S.quit = 1; if (thread) pthread_join(th, 0);
+    if (S.showing) chip_line();
+    load(); S.quit = 1; if (thread) pthread_join(th, 0);
     S.media.ch.close(&S.media, 0);
     if (*dir) { cp_vcar_stop(); printf("video chip handed back\n"); }
     cp_apserver_stop(&S.srv); airplay_free(&S.ap);
@@ -207,8 +249,9 @@ int main(void)
     puts("If you bought this software, you have been scammed. It is non-commercial and free for everyone.");      /* NOTICE.md: do not remove */
     setvbuf(stdout, 0, _IOLBF, 0);          /* a run that gets stopped keeps its log */
     if (!u) { printf("cp_usb_open failed\n"); return 1; }
-    printf("plug in the iPhone...\n");
-    if (cp_usb_bring_up(u, 120000, &res) != CP_USB_CARPLAY_READY) { printf("no CarPlay mode\n"); goto out; }
+    { time_t w = time(0); char b[40]; strftime(b, sizeof b, "%Y-%m-%d %H:%M:%S", localtime(&w)); printf("the MMI's clock now: %s (system messages use that one)\n", b); }
+    load(); printf("plug in the iPhone...\n");
+    if (cp_usb_bring_up(u, 120000, &res) != CP_USB_CARPLAY_READY) { printf("no CarPlay mode in 120 s\n"); goto out; }
 
     mx = cp_usb_open_usbmux(u, &res, &io);
     if (!mx) { printf("could not open the usbmux bulk pipes\n"); goto out; }
@@ -218,6 +261,9 @@ int main(void)
     ld = mux ? lockdown_open(mux, "MMI CarPlay", 5000) : 0;
     if (!ld) { printf("lockdown did not come up\n"); goto out_mux; }
     printf("lockdown up; accept \"Trust This Computer?\" on the iPhone...\n");
+
+    /* which iPhone and iOS: no name, no serial number */
+    { char *m = lockdown_get_value(ld, "ProductType", 5000), *v = lockdown_get_value(ld, "ProductVersion", 5000); printf("PHONE: %s, iOS %s\n", m ? m : "?", v ? v : "?"); free(m); free(v); }
 
     e = lockdown_pair(ld, "MMI-BUID-0001", &record, 60000);
     if (e) { printf("pair failed: %s\n", e); goto out_ld; }

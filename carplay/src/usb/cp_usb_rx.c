@@ -1,5 +1,6 @@
 /* See cp_usb_rx.h. Our own code. */
 #include "cp_usb_rx.h"
+#include "../cp_note.h"
 #include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -25,7 +26,7 @@ static void *reader(void *x)
         usbd_urb_status(r->urb, &st, &got);
         pthread_mutex_lock(&r->mx);
         if (r->stop) break;
-        if (rc != 0 && rc != ETIMEDOUT) { if (++bad >= 5) { r->dead = 1; pthread_cond_signal(&r->cv); break; } got = 0; }
+        if (rc != 0 && rc != ETIMEDOUT) { cp_note("USB: receiving failed, code %d, status %x (%d)", rc, (unsigned)st, bad + 1); if (++bad >= 5) { cp_note("USB: receiving given up: unplugged?"); r->dead = 1; pthread_cond_signal(&r->cv); break; } got = 0; }
         else bad = 0;
         if (got > XFER) got = XFER;
         while (got && r->have + got > RING && !r->stop) {      /* nobody reads: hold the phone back, lose nothing */

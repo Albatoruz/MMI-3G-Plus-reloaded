@@ -15,7 +15,7 @@ uint64_t aa_mono_us(void)
 { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000u + t.tv_nsec / 1000; }
 double aa_uptime(void) { static uint64_t t0; if (!t0) t0 = aa_mono_us(); return (aa_mono_us() - t0) / 1e6; }
 void aa_log(const char *f, ...)
-{ va_list a; printf("[%.3f] ", aa_uptime()); va_start(a, f); vprintf(f, a); va_end(a); printf("\n"); fflush(stdout); }
+{ va_list a; printf("[%7.2f] ", aa_mono_us() / 1e6); va_start(a, f); vprintf(f, a); va_end(a); printf("\n"); fflush(stdout); }
 
 int cp_vcar_start(const char *player, const char *blank, const char *film, const char *decoder, int fps)
 {

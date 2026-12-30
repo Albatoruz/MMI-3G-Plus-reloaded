@@ -1,6 +1,7 @@
 #include "cp_apserver.h"
 #include "cp_rtsp.h"
 #include "cp_appair.h"
+#include "../cp_note.h"
 
 #include <string.h>
 
@@ -14,7 +15,7 @@
 static void conn_err_cb(void *arg, err_t err)
 {
     struct cp_apserver *s = arg;
-    (void)err;
+    cp_note("AirPlay: control connection lost, code %d", (int)err);
     s->conn = NULL;            /* lwIP has freed the pcb */
     s->conn_closed = 1;
 }
@@ -48,6 +49,7 @@ static err_t accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
     if (err != ERR_OK || newpcb == NULL)
         return ERR_VAL;
     if (s->conn != NULL) {     /* one control connection at a time */
+        cp_note("AirPlay: a second control connection was turned away");
         tcp_abort(newpcb);
         return ERR_ABRT;
     }
@@ -178,7 +180,7 @@ int cp_apserver_run(struct cp_apserver *s, int idle_timeout_ms)
     for (;;) {
         r = cp_rtsp_serve_one(&io, airplay_rtsp_handler, s->ap, idle_timeout_ms);
         if (r < 0)
-            break;             /* peer closed or timed out */
+            { cp_note("AirPlay: control connection ends: %s", s->broken ? "a piece does not decrypt" : s->conn_closed ? "closed by the iPhone" : s->stop ? "we stop" : "no answer possible or nothing came"); break; }
         served++;
         if (!s->enc && s->ap->pair && s->ap->pair->verified) {     /* the answer went out in the clear; from here on everything is encrypted */
             if (ap_hkdf(s->ap->pair->shared, 32, "Control-Salt", "Control-Write-Encryption-Key", s->rk) || ap_hkdf(s->ap->pair->shared, 32, "Control-Salt", "Control-Read-Encryption-Key", s->wk)) break;

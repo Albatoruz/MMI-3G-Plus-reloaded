@@ -3,6 +3,7 @@
  * See cp_rtsp.h. Clean-room from the public AirPlay/RTSP protocol; no third-party code.
  */
 #include "cp_rtsp.h"
+#include "../cp_note.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -142,6 +143,7 @@ int cp_rtsp_serve_one(const struct cp_rtsp_io *io, cp_rtsp_handler handler, void
     resp.status = 200;
     resp.status_text = "OK";
     handler(&req, &resp, ctx);
+    if (resp.status >= 400) cp_note("AirPlay => %d to %s %s", resp.status, req.method, strncmp(req.uri, "rtsp:", 5) ? req.uri : "(session)");
 
     /* --- serialize response --- */
     {

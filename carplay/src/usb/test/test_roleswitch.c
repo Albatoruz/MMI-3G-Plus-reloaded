@@ -7,6 +7,10 @@
 #include <string.h>
 extern int fake_selects, fake_alt;
 #endif
+#ifdef _WIN32
+__declspec(dllimport) unsigned __stdcall timeBeginPeriod(unsigned ms);      /* else every 2 ms wait of the pretend phone takes 15 */
+static void __attribute__((constructor)) fine_clock(void) { timeBeginPeriod(1); }
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>

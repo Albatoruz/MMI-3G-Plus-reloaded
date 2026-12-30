@@ -25,7 +25,7 @@ static struct udp_pcb *udp_any(struct ap_media *m, udp_recv_fn f, int *port)
 /* ---- event: we ask, the phone answers "200", which we only take off the line ---- */
 static err_t ev_recv(void *a, struct tcp_pcb *p, struct pbuf *b, err_t e)
 { struct ap_media *m = a; (void)e; if (!b) { say(m, "event channel closed by the phone"); drop(&m->ev); return ERR_OK; } tcp_recved(p, b->tot_len); pbuf_free(b); return ERR_OK; }
-static void ev_err(void *a, err_t e) { struct ap_media *m = a; (void)e; m->ev = 0; }
+static void ev_err(void *a, err_t e) { struct ap_media *m = a; say(m, "event channel lost, code %d", (int)e); m->ev = 0; }
 static err_t ev_accept(void *a, struct tcp_pcb *p, err_t e)
 { struct ap_media *m = a; if (e != ERR_OK || !p) return ERR_VAL; if (m->ev) { tcp_abort(p); return ERR_ABRT; } m->ev = p; tcp_arg(p, m); tcp_recv(p, ev_recv); tcp_err(p, ev_err); tcp_nagle_disable(p); say(m, "event channel is up"); return ERR_OK; }
 static int command(struct ap_media *m, struct pl *d)
@@ -112,7 +112,7 @@ static err_t sc_recv(void *a, struct tcp_pcb *p, struct pbuf *b, err_t e)
     if (r) { tcp_arg(p, 0); tcp_recv(p, 0); tcp_err(p, 0); m->sc = 0; tcp_abort(p); return ERR_ABRT; }
     return ERR_OK;
 }
-static void sc_err(void *a, err_t e) { struct ap_media *m = a; (void)e; m->sc = 0; }
+static void sc_err(void *a, err_t e) { struct ap_media *m = a; say(m, "screen stream lost, code %d, after %lu pictures", (int)e, m->pictures); m->sc = 0; }
 static err_t sc_accept(void *a, struct tcp_pcb *p, err_t e)
 { struct ap_media *m = a; if (e != ERR_OK || !p) return ERR_VAL; if (m->sc) { tcp_abort(p); return ERR_ABRT; } m->sc = p; m->hn = m->bn = 0; m->sc_n = 0; tcp_arg(p, m); tcp_recv(p, sc_recv); tcp_err(p, sc_err); say(m, "screen stream is up"); return ERR_OK; }
 

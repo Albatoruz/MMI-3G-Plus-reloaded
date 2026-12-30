@@ -35,7 +35,7 @@ echo "built $OUT/test_mfi.exe"
 
 # CarPlay USB role switch, against the fake stack.
 $GCC -O1 -Wall -Iusb -Iusb/test -o "$OUT/test_roleswitch.exe" \
-    usb/cp_usb_qnx.c usb/cp_usb_mux.c usb/cp_usb_ncm.c usb/cp_usb_rx.c usb/cp_ncm.c usb/test/fake_usbd.c usb/test/test_roleswitch.c -static -lpthread
+    usb/cp_usb_qnx.c usb/cp_usb_mux.c usb/cp_usb_ncm.c usb/cp_usb_rx.c usb/cp_ncm.c usb/test/fake_usbd.c usb/test/test_roleswitch.c -static -lpthread -lwinmm
 echo "built $OUT/test_roleswitch.exe"
 
 # usbmux layer, against the fake iPhone.

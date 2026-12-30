@@ -1,6 +1,7 @@
 /* usbmux bulk-pipe adapter (QNX libusbdi). See cp_usb_mux.h. Our own code. */
 #include "cp_usb_mux.h"
 #include "cp_usb_rx.h"
+#include "../cp_note.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -24,14 +25,16 @@ static int mux_write(void *ctx, const uint8_t *buf, size_t len)
     while (off < len) {
         _uint32 st = 0, got = 0;
         size_t n = len - off;
-        int rc;
+        int rc; time_t t0;
         if (n > BOUNCE) n = BOUNCE;
         memcpy(m->outbuf, buf + off, n);
         usbd_setup_bulk(m->out_urb, URB_DIR_OUT, m->outbuf, (_uint32)n);
         /* Bulk OUT to the iPhone can NAK for many seconds on this MMI (observed 0.5-45 s by
          * on-car testing); a short timeout would drop a frame and break the mux stream. */
+        t0 = time(0);
         rc = usbd_io(m->out_urb, m->out, 0, 0, 45000);
         usbd_urb_status(m->out_urb, &st, &got);
+        if (time(0) - t0 > 2 || rc != 0 || got != n) { static int said; if (said++ < 40) cp_note("USB usbmux: sending %u bytes took %ld s, code %d, status %x, %u sent", (unsigned)n, (long)(time(0) - t0), rc, (unsigned)st, (unsigned)got); }
         if (rc != 0 || got != n) return -1;
         off += n;
     }

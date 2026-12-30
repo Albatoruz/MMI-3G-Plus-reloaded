@@ -1,6 +1,7 @@
 /* usbmux over a pluggable bulk transport. Our own synchronous implementation (one connection
  * at a time, enough for lockdown); see cp_mux.h for the wire format and provenance. */
 #include "cp_mux.h"
+#include "../cp_note.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -150,7 +151,7 @@ static void on_tcp(struct cp_mux *m, const uint8_t *th, size_t blen)
         c->state = C_CONNECTED;
         return;
     }
-    if (flags & TH_RST) { c->state = C_CLOSED; return; }
+    if (flags & TH_RST) { cp_note("usbmux: the iPhone closed port %u", c->dport); c->state = C_CLOSED; return; }
     if (!(flags & TH_ACK) || !len) return;
     if (c->ib_len + len > IB_CAP) {
         send_tcp(m, c->sport, c->dport, c->tx_seq, c->tx_ack, TH_RST, NULL, 0);
@@ -193,6 +194,7 @@ struct cp_mux *cp_mux_open(const struct cp_mux_io *io, int timeout_ms)
     if (send_packet(m, PROTO_VERSION, vh, sizeof vh, NULL, 0) != 0) { free(m); return NULL; }
     for (tries = 0; tries < 8 && m->version == 0; tries++)
         if (pump(m, timeout_ms) < 0) break;
+    cp_note("usbmux: the iPhone %s", m->version > 0 ? "answered" : "did not answer");
     if (m->version <= 0) { free(m); return NULL; }
     if (m->version >= 2 && send_packet(m, PROTO_SETUP, NULL, 0, (const uint8_t *)"\x07", 1) != 0) {
         free(m); return NULL;
@@ -219,7 +221,7 @@ struct cp_mux_conn *cp_mux_connect(struct cp_mux *m, uint16_t port, int timeout_
     if (send_tcp(m, c->sport, c->dport, 0, 0, TH_SYN, NULL, 0) != 0) c->state = C_REFUSED;
     for (tries = 0; tries < 16 && c->state == C_CONNECTING; tries++)
         if (pump(m, timeout_ms) < 0) break;
-    if (c->state != C_CONNECTED) { m->c = NULL; free(c->ib); free(c); return NULL; }
+    if (c->state != C_CONNECTED) { cp_note("usbmux: port %u: %s", c->dport, c->state == C_REFUSED ? "refused" : "no answer"); m->c = NULL; free(c->ib); free(c); return NULL; }
     return c;
 }
 

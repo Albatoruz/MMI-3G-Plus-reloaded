@@ -1,6 +1,7 @@
 /* CarKit service channel. See cp_carkit.h. Our own code. */
 #include "cp_carkit.h"
 #include "cp_tls.h"
+#include "../cp_note.h"
 
 #include <stdlib.h>
 
@@ -21,7 +22,7 @@ struct cp_carkit *cp_carkit_open(struct cp_mux *mux, uint16_t port, int service_
     struct cp_carkit *k = calloc(1, sizeof *k);
     if (!k) return NULL;
     k->c = cp_mux_connect(mux, port, timeout_ms);
-    if (!k->c) { free(k); return NULL; }
+    if (!k->c) { cp_note("CarKit: no connection to port %u", port); free(k); return NULL; }
     if (service_ssl) {
         size_t cl = 0, kl = 0;
         const unsigned char *cert = record ? pl_get_data(record, "RootCertificate", &cl) : NULL;
