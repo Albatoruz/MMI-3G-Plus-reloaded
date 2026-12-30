@@ -1,5 +1,8 @@
 # MMI 3G+ reloaded (Beta)
 
+> **You are on the branch `carplay`: Apple CarPlay over the cable, in development.** It has **never run with a real iPhone** and there is no release of it.
+> It has a picture path but no sound and no knob yet. Start with [carplay/README.md](carplay/README.md). Everything below is about Android Auto; for that, use the branch `main`.
+
 > **Beta: a lot of work is still to do.** Expect bugs.
 
 > **Tested mainly with one software version: `HN+R_EU_AU_K0942_4`, in one Audi A8 D4.** A second A8 with `HN+R_EU_AU_K0900` (same menu software) runs the v0.3 Beta over USB: short test, parked. A tester's A4 B8.5 with `HN+_EU_AU3G_K0942_3` runs v0.4 over USB.
@@ -86,7 +89,7 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 - **Dropouts over USB:** the connection sometimes breaks while driving. Sometimes Android Auto comes back by itself, sometimes the phone has to be plugged in again
 - **Waze voice:** sometimes it sounded low quality or came late; v0.5.6 has a fix, still to be confirmed over more drives
 - **Some cars react more slowly to the buttons** than our test car: v0.5.6 logs every step of a key, so a log from such a car shows where the time goes ([TESTERS.md](docs/TESTERS.md#the-detailed-button-log))
-- **Apple CarPlay does not work yet.** It is planned for the future; no work on it has started
+- **Apple CarPlay does not work yet.** It is in development on this branch, untested with a real iPhone: [carplay/README.md](carplay/README.md)
 - **Not tried yet:** inserting the install card from the SD card in a car (on the second car the same card was started over SSH), other software versions, other models
 
 ## The plan
@@ -96,7 +99,7 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 4. The sound through Android Auto instead of Bluetooth (music info and the media keys as Audi has them); smooth map dragging with the touchpad
 5. Map in the instrument cluster (arrows work since v0.5)
 6. Collect results from other software versions and cars
-7. **Apple CarPlay**, once Android Auto is stable
+7. **Apple CarPlay** over the cable: in development in [carplay](carplay/README.md)
 
 ## Warning
 **Android Auto thinks the car is parked, so it does not lock anything while you drive. Set everything up before you drive off.**
@@ -117,6 +120,7 @@ Releases, the changelog and bug reports stay here on GitHub. Please report bugs 
 | `android-auto/tester` | makes install and undo cards for the menu entry from your own MMI update files |
 | `android-auto/car` | start script, laptop controls, video chip test |
 | `android-auto/pc` | Android Auto test program for the PC (Python) |
+| `carplay` | Apple CarPlay over the cable, in development: [README](carplay/README.md), [how it works](docs/CARPLAY.md) |
 | `docs` | [for testers](docs/TESTERS.md), [building](docs/BUILDING.md), hardware, research |
 
 Want to help? Read [CONTRIBUTING.md](CONTRIBUTING.md). Credits: [THIRD-PARTY.md](THIRD-PARTY.md).

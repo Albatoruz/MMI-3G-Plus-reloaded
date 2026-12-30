@@ -9,6 +9,11 @@
 | `android-auto/tester/convert/pcmexplorer` (reads the update files; only the parts we need) | PCM-Explorer, Copyright (c) 2026 dspl1236 | MIT, see `LICENSE` there |
 | In the built program, source not included | [Mbed TLS 3.6.7](https://github.com/Mbed-TLS/mbedtls) | Apache 2.0 (chosen from Apache 2.0 or GPL 2.0+) |
 | In the built program, source not included | [Jitterentropy 3.7.0](https://github.com/smuellerDD/jitterentropy-library), with the QNX timer patch of qnx632-openssh | BSD 3-Clause (chosen from BSD or GPL 2.0) / BSD 2-Clause |
+| `carplay/third_party/libavc` (H.264 decoder; changed, marked "CarPlay project change") | [Android Open Source Project, libavc](https://android.googlesource.com/platform/external/libavc), Ittiam Systems | Apache 2.0, see `LICENSE` and `NOTICE` there |
+| `carplay/third_party/jitterentropy` | [Jitterentropy 3.7.0](https://github.com/smuellerDD/jitterentropy-library), with the QNX timer file of qnx632-openssh | BSD 3-Clause (chosen from BSD or GPL 2.0) / BSD 2-Clause |
+| In the built CarPlay programs, source not included | [lwIP 2.2.1](https://savannah.nongnu.org/projects/lwip/) and Mbed TLS 3.6.7 | BSD 3-Clause / Apache 2.0 |
+| In the built chip program, not included | the C runtime library of TI's C6000 compiler 7.4.24 | TI's own licence, comes with the compiler |
+| Facts about CarPlay's messages | [bmw-cic-mmi](https://github.com/wdijahah/bmw-cic-mmi) (GPL-3.0) | facts only, no code copied |
 | Letters on the App connect pages (drawn, no font file included) | [Barlow](https://github.com/jpt/barlow) | SIL Open Font License 1.1 |
 | Used by the tester tool, not included | [ASM](https://asm.ow2.io) | BSD 3-Clause |
 | Facts about Android Auto's message format | the BMW CIC project, which names the open-source head units aasdk (GPLv3) and openauto as its reference | no code of those two is included as far as we know |

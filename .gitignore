@@ -35,3 +35,10 @@ capture/
 logs/
 __pycache__/
 .venv/
+# CarPlay
+Certs/
+*.p7b
+*.pk8
+test-builds/
+carplay/third_party/mbedtls-3.6.7/
+carplay/third_party/lwip/

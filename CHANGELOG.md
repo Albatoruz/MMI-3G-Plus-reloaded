@@ -4,6 +4,11 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## Branch `carplay`, 2026-12-30: Apple CarPlay over the cable, first upload (in development, no release)
+- The connection, pairing and picture path are built and pass on a PC with a stand-in iPhone (PC). **Never run with a real iPhone**
+- Own H.264 High decoder on the MMI's video chip: a test film played at 22 to 23 pictures a second (car); a faster version since (PC)
+- A tool that makes a CarPlay test card from the tester's own Apple files (PC). No sound, knob or install card yet
+
 ## 2026-12-28, v0.5.6 Beta: small fixes and a detailed log
 **New**
 - Media > Source: the "Android Auto" row has its own icon (a phone with a navigation arrow, drawn by us), instead of Audi's Jukebox icon.
