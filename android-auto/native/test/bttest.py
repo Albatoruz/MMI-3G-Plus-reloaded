@@ -11,17 +11,17 @@ A = 0x153993; R = 0x11b5c8; AA = bytes.fromhex("4de17a0052cb11e6bdf40800200c9a66
 def check(n, ok, more=""):
     global bad; print("ok  " if ok else "BAD ", n); bad += not ok
     if not ok and more: print(more)
-def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=None):
+def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=None, extra=None, wait=None):
     f = os.path.join(d, "lib"); b = bytearray(orig)
     if change: b[change] ^= 1
     open(f, "wb").write(b); start = bytes(b)
-    p = subprocess.Popen([exe, f, secs], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    p = subprocess.Popen([exe, f, secs] + ([extra] if extra else []), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     def hang_up():
         try: p.stdin.close()
         except OSError: pass
-    threading.Timer(7 if mode in ("drop", "refuseonce") else 27 if mode == "nocall" else 14 if mode == "long" else 2.5, hang_up).start()          # no alarm() on the PC
+    threading.Timer(wait if wait else 7 if mode in ("drop", "refuseonce", "bthsfail") else 27 if mode == "nocall" else 14 if mode == "long" else 2.5, hang_up).start()          # no alarm() on the PC
     p.stdin.write(creds.encode()); out = []; t = threading.Thread(target=lambda: out.append(p.stdout.read())); t.start()
-    closes = []; opens = []; dropped = []; os.environ["AABT_SESSION_FLAG"] = os.path.join(d, "wifi-session"); calls = []; calls_bths = []; got = b""; during = None; buf = ""; told = False; pend = None; inq = []; seen = []
+    closes = []; opens = []; dropped = []; os.environ["AABT_SESSION_FLAG"] = os.path.join(d, "wifi-session"); calls = []; hist_clean = []; refused = []; bths_on = []; listed = []; knock_after_list = []; calls_bths = []; bths_opens = []; got = b""; during = None; buf = ""; told = False; pend = None; inq = []; seen = []
     def ans(s, step=9999):
         s = (s + (";\0" if mode != "plain" else ";\n")).encode()
         for i in range(0, len(s), step): p.stdin.write(s[i:i + step])
@@ -32,7 +32,7 @@ def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=N
     def give():
         nonlocal pend
         if pend and inq: ans(("RESP AABT:%s BSS_BTHS_Read data=" + "'%s' error=READ_ERROR_NONE") % (pend, inq.pop(0).hex().upper()), 7 if mode == "split" else 9999); pend = None
-    def request(): ans("EVNT AABT BSS_GAP_SERVICE_REQUEST name='x; y', address='%s', service='%s' " % (ADDR, "BTHS"))
+    def request(name="x; y"): ans("EVNT AABT BSS_GAP_SERVICE_REQUEST name='%s', address='%s', service='%s' " % (name, ADDR, "SPPCRD_TERM" if mode == "labterm" else "BTHS"))
     while True:
         try: c = p.stderr.read(1)
         except OSError: break
@@ -44,15 +44,41 @@ def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=N
             if not k: continue
             i, f_ = (k[1], "BSS_SPPCRD_" + k[2]) if k[1] else (k[3], k[4])
             if "BSS_BTHS_" in m: calls_bths.append(m)
+            if f_ == "BSS_GAP_SupportedServicesGet":
+                ans("RESP AABT:%s %s %s error=BSS_GAP_ERROR_NONE" % (i, f_, "enable_list={ BSS_GAP_TRUE, BSS_GAP_FALSE, BSS_GAP_TRUE, BSS_GAP_%s, BSS_GAP_TRUE } service_list={ 'A2DP_SOURCE', 'A2DP_SINK', 'SPPCRD', 'BTHS', 'HFPGW' }" % ("FALSE" if (mode.startswith("bthsoff") or mode == "hist") and not bths_on else "TRUE")))
+                listed.append(1)
+                if knock_after_list: knock_after_list.clear(); request()
+                continue
+            if f_ == "BSS_GAP_ConnectionHistoryGet":
+                h = [(ADDR, "HFPGW")] + ([(ADDR, "BTHS")] if mode == "hist" and not hist_clean else [])
+                ans("RESP AABT:%s %s address_list={ %s } service_list={ %s } error=BSS_GAP_ERROR_NONE" % (i, f_, ", ".join("'%s'" % a for a, _ in h), ", ".join("'%s'" % v for _, v in h)))
+                continue
+            if f_ == "BSS_GAP_ConnectionHistoryEntryRemove":
+                if "service='BTHS'" in m: hist_clean.append(1)
+                ans("RESP AABT:%s %s error=BSS_GAP_ERROR_NONE" % (i, f_)); continue
+            if f_ == "BSS_GAP_EnabledServicesSet" and mode == "hist" and not hist_clean:
+                ans("RESP AABT:%s %s error=BSS_GAP_ERROR_DEFAULT" % (i, f_)); continue
+            if f_ == "BSS_GAP_EnabledServicesSet":
+                if mode == "bthsoff-refuse" or (mode == "bthsoff-late" and not refused): refused.append(1); ans("RESP AABT:%s %s error=BSS_GAP_ERROR_DEFAULT" % (i, f_))
+                else: bths_on.append(1); ans("RESP AABT:%s %s error=BSS_GAP_ERROR_NONE" % (i, f_))
+                continue
             if f_ == "BSS_GAP_RegisterEvents": ans("CTRL CNFG GCFROUTER MODE=STANDARD"); ans("RESP AABT:%s %s error=BSS_GAP_ERROR_NONE" % (i, f_))
             elif f_ == "BSS_SPPCRD_Close":
                 ans("RESP AABT:%s %s error=BSS_SPPCRD_ERROR_NONE" % (i, "BSS_BTHS_Close" if "BSS_BTHS_" in m else "BSS_SPPCRD_Close")); closes.append(m)
             elif f_ == "BSS_SPPCRD_Open" and "BSS_BTHS_" in m:
-                ans("RESP AABT:%s BSS_BTHS_Open handle=1 error=BTHS_ERROR_NONE" % i)
+                bths_opens.append(m)
+                if (mode.startswith("bthsoff") or mode == "hist") and not bths_on: ans("RESP AABT:%s BSS_BTHS_Open handle=0 error=BSS_BTHS_ERROR_DEFAULT" % i)   # switched off (issue 3)
+                elif mode == "bthsfail" and len(bths_opens) <= 2: ans("RESP AABT:%s BSS_BTHS_Open handle=0 error=BSS_BTHS_ERROR_DEFAULT" % i)   # a busy MMI (issue 3)
+                else:
+                    ans("RESP AABT:%s BSS_BTHS_Open handle=1 error=BTHS_ERROR_NONE" % i)
+                    if mode == "handset": request("AUDI_BTHS"); request()   # Audi's handset knocks first, then the phone
+                    elif mode in ("bthsfail", "bthsoff", "bthsoff-late", "hist"): request()          # the phone knocks only once BTHS is open (issue 3)
             elif f_ == "BSS_SPPCRD_Open":
                 opens.append(m); during = during or open(f, "rb").read()
                 if mode == "full": ans("RESP AABT:%s %s handle=0 error=BSS_SPPCRD_ERROR_NO_FREE_INSTANCE" % (i, f_)); continue
-                ans("RESP AABT:%s %s handle=2 error=BSS_SPPCRD_ERROR_NONE" % (i, f_)); request()
+                ans("RESP AABT:%s %s handle=2 error=BSS_SPPCRD_ERROR_NONE" % (i, f_))
+                if mode not in ("bthsfail", "bthsoff", "bthsoff-refuse", "handset", "bthsoff-late", "hist") and listed: request()
+                elif mode not in ("bthsfail", "bthsoff", "bthsoff-refuse", "handset", "bthsoff-late", "hist"): knock_after_list.append(1)
             elif f_ == "BSS_SPPCRD_Connect" and mode == "refuse1" and not seen: seen.append(m); ans("RESP AABT:%s BSS_BTHS_Connect error=BSS_BTHS_ERROR_DEFAULT" % i); request()
             elif f_ == "BSS_SPPCRD_Connect" and mode == "refuseonce" and not seen: seen.append(m); ans("RESP AABT:%s BSS_BTHS_Connect error=BSS_BTHS_ERROR_DEFAULT" % i)
             elif f_ == "BSS_SPPCRD_Connect": seen.append(m); got = b""; told = False; ans("RESP AABT:%s %s error=BSS_SPPCRD_ERROR_NONE" % (i, f_.replace("SPPCRD", "BTHS") if "BSS_BTHS_" in m else f_))
@@ -120,6 +146,92 @@ check("the other name is opened at the announcement, before the first knock", ok
 e, o, c, g, du, end, st, (seen, cb, cl, op) = run("refuseonce", secs="9")
 check("the first accept fails and the phone does not knock again: we try once more by ourselves, the phone joins", len(seen) == 2 and "second try without a new knock" in o and "JOINED" in o and end == st, o[-500:])
 check("  only one extra try", sum("BSS_BTHS_Connect" in x for x in c) == 2, [x[:50] for x in c if "Connect" in x])
+os.environ["AABT_BTHS_AGAIN"] = "1"
+e, o, c, g, du, end, st, s = run("bthsfail", secs="9")
+check("BTHS does not open at the announcement (busy MMI, issue 3): tried again by itself until it opens, then the phone knocks and joins",
+      "opening the other name (BTHS) again, try 2" in o and "the other name (BTHS) is open" in o and "JOINED" in o, o[-700:])
+del os.environ["AABT_BTHS_AGAIN"]
+os.environ["AABT_SPPCRD_ONLY"] = "1"
+e, o, c, g, du, end, st, s = run("plain")
+check("TEST SPPCRD only: BTHS never opened, the phone accepted on SPPCRD's own handle, it joins",
+      not any("BSS_BTHS_" in x for x in c) and any("BSS_SPPCRD_Connect handle=2 " in x for x in c) and "JOINED" in o and "knocked without BTHS open" in o and end == st, o[-700:])
+e, o, c, g, du, end, st, s = run("bthsfail", secs="9")
+check("  TEST on a car where BTHS can't open: it is not even tried", not any("BSS_BTHS_Open" in x for x in c) and "TEST: SPPCRD only" in o, o[-500:])
+del os.environ["AABT_SPPCRD_ONLY"]
+check("the service list is asked for at every start (only a question)", any("BSS_GAP_SupportedServicesGet" in x for x in c))
+e, o, c, g, du, end, st, s = run("bthsoff", secs="6")
+check("TEST4: BTHS switched off in the car's list: switched on in memory, then opened, the phone knocks and joins",
+      any("BSS_GAP_EnabledServicesSet enable_list={ BSS_GAP_TRUE } service_list={ 'BTHS' }" in x for x in c) and "BTHS is switched OFF" in o
+      and "BTHS SWITCHED ON" in o and "the other name (BTHS) is open" in o and "JOINED" in o and end == st, o[-900:])
+ok4 = [x for x in c if "EnabledServicesSet" in x or "BSS_BTHS_Open" in x]
+check("  switched on before BTHS is opened", ok4 and "EnabledServicesSet" in ok4[0], [x[:60] for x in ok4])
+NE = os.path.join(d, "no-enable"); open(NE, "w").write(""); os.environ["AABT_NOENABLE_FILE"] = NE
+e, o, c, g, du, end, st, s = run("bthsoff", secs="4")
+check("  with the file aa-bt-no-enable: not switched on", not any("EnabledServicesSet" in x for x in c) and "file aa-bt-no-enable" in o, o[-500:])
+os.environ["AABT_NOENABLE_FILE"] = os.path.join(d, "no-such-file")
+e, o, c, g, du, end, st, s = run("bthsoff-refuse", secs="4")
+check("  the car refuses: says so, BTHS still tried as usual, bytes back", "refused to switch BTHS on" in o and any("BSS_BTHS_Open" in x for x in c) and end == st, o[-500:])
+e, o, c, g, du, end, st, s = run("plain")
+check("  BTHS already on (our car): never switched, nothing else changes", not any("EnabledServicesSet" in x for x in c) and "BTHS is switched on in this car" in o and "JOINED" in o, o[-500:])
+TO = os.path.join(d, "term-on"); BO = os.path.join(d, "bths-off"); NO = os.path.join(d, "no-such-file")
+os.environ["AABT_TERMON_FILE"] = TO; os.environ["AABT_BTHSOFF_FILE"] = BO
+e, o, c, g, du, end, st, s = run("plain")
+check("LAB: without the lab files nothing changes (no service change, joins as before)",
+      not any("EnabledServicesSet" in x for x in c) and "LAB: changing" not in o and "LAB channels at the announcement" in o and "JOINED" in o and end == st, o[-400:])
+open(TO, "w").write("")
+e, o, c, g, du, end, st, s = run("plain", secs="6")
+order = [x for x in c if any(k in x for k in ("SupportedServicesGet", "EnabledServicesSet", "BSS_SPPCRD_Open"))]
+check("LAB term-on: list, SPPCRD_TERM switched on, list again, only then Android Auto offered; the phone still joins",
+      len(order) >= 4 and "SupportedServicesGet" in order[0] and "service_list={ 'SPPCRD_TERM' }" in order[1] and "BSS_GAP_TRUE" in order[1]
+      and "SupportedServicesGet" in order[2] and "BSS_SPPCRD_Open" in order[3] and "LAB change accepted" in o and "JOINED" in o and end == st, [x[:70] for x in order])
+open(BO, "w").write(""); os.environ["AABT_SPPCRD_ONLY"] = "1"
+e, o, c, g, du, end, st, s = run("labterm", secs="6")
+check("LAB term-on + bths-off + SPPCRD only: both changed in one call, BTHS never opened, a knock as SPPCRD_TERM is accepted on SPPCRD and joins",
+      any("enable_list={ BSS_GAP_TRUE, BSS_GAP_FALSE } service_list={ 'SPPCRD_TERM', 'BTHS' }" in x for x in c)
+      and not any("BSS_BTHS_Open" in x for x in c) and any("BSS_SPPCRD_Connect handle=2 " in x for x in c) and "JOINED" in o and end == st, o[-700:])
+del os.environ["AABT_SPPCRD_ONLY"]; os.remove(TO)
+e, o, c, g, du, end, st, s = run("bthsoff", secs="4")
+check("LAB bths-off alone: BTHS switched off and test4 does not switch it back on",
+      any("enable_list={ BSS_GAP_FALSE } service_list={ 'BTHS' }" in x for x in c) and not any("enable_list={ BSS_GAP_TRUE } service_list={ 'BTHS' }" in x for x in c), o[-600:])
+os.remove(BO); os.environ["AABT_TERMON_FILE"] = NO; os.environ["AABT_BTHSOFF_FILE"] = NO
+e, o, c, g, du, end, st, s = run("bthsoff", secs="6")
+order = [x for x in c if any(k in x for k in ("SupportedServicesGet", "EnabledServicesSet", "BSS_SPPCRD_Open", "BSS_BTHS_Open"))]
+check("TEST5: BTHS off: list, BTHS switched on, list again, only then Android Auto offered and BTHS opened; joins",
+      len(order) >= 5 and "SupportedServicesGet" in order[0] and "'BTHS'" in order[1] and "SupportedServicesGet" in order[2]
+      and "BSS_SPPCRD_Open" in order[3] and "BSS_BTHS_Open" in order[4] and "JOINED" in o and end == st, [x[:60] for x in order])
+e, o, c, g, du, end, st, s = run("plain")
+order = [x for x in c if any(k in x for k in ("SupportedServicesGet", "EnabledServicesSet", "BSS_SPPCRD_Open"))]
+check("TEST5: BTHS already on (the user's car): list first, no change, then offered; joins as before",
+      len(order) >= 2 and "SupportedServicesGet" in order[0] and "BSS_SPPCRD_Open" in order[1] and not any("EnabledServicesSet" in x for x in c) and "JOINED" in o, [x[:60] for x in order])
+e, o, c, g, du, end, st, s = run("handset", secs="6")
+check("TEST5: an Audi handset's knock (name AUDI_BTHS) is left to Audi; the phone's knock after it is answered and joins",
+      "an Audi handset asks: left to Audi" in o and sum("BSS_BTHS_Connect" in x for x in c) == 1 and "JOINED" in o and "AUDI_BTHS" not in o and end == st, o[-700:])
+os.environ["AABT_RETRY"] = "1"
+e, o, c, g, du, end, st, s = run("bthsoff", creds="", secs="5", extra="early", wait=4)
+check("TEST6 early run, BTHS off: switched on, nothing offered, memory untouched",
+      any("enable_list={ BSS_GAP_TRUE } service_list={ 'BTHS' }" in x for x in c) and ("early done" in o and "not switched on in time" not in o)
+      and not any(k in x for x in c for k in ("BSS_SPPCRD_Open", "BSS_BTHS_Open", "RegisterEvents")) and end == st, o[-500:])
+e, o, c, g, du, end, st, s = run("plain", creds="", secs="5", extra="early", wait=4)
+check("TEST6 early run, BTHS already on: nothing to do", "nothing to do" in o and not any("EnabledServicesSet" in x for x in c) and end == st, o[-400:])
+e, o, c, g, du, end, st, s = run("bthsoff-late", creds="", secs="8", extra="early", wait=7)
+check("TEST6 early run, refused once: tried again, accepted",
+      sum("EnabledServicesSet" in x for x in c) == 2 and ("early done" in o and "not switched on in time" not in o) and end == st, o[-500:])
+e, o, c, g, du, end, st, s = run("bthsoff-late", secs="9", wait=8)
+order = [x[:45] for x in c if any(k in x for k in ("EnabledServicesSet", "BSS_SPPCRD_Open", "BSS_SPPCRD_Close", "BSS_BTHS_Open"))]
+check("TEST6 normal run, refused first: offered anyway, tried again, accepted, offered again, BTHS opened, the phone joins",
+      sum("EnabledServicesSet" in x for x in c) >= 2 and "later try" in o and any("BSS_SPPCRD_Close" in x for x in c)
+      and sum("BSS_SPPCRD_Open" in x for x in c) == 2 and "the other name (BTHS) is open" in o and "JOINED" in o and end == st, (order, o[-900:]))
+e, o, c, g, du, end, st, s = run("hist", creds="", secs="5", extra="early", wait=4)
+seq = [x[:70] for x in c if any(k in x for k in ("ConnectionHistory", "EnabledServicesSet"))]
+check("TEST7 early run: a BTHS entry left in the history is removed first (only that one), then BTHS switches on",
+      any("ConnectionHistoryEntryRemove" in x and "service='BTHS'" in x for x in c) and not any("ConnectionHistoryEntryRemove" in x and "HFPGW" in x for x in c)
+      and "BTHS entries removed" in o and ("early done" in o and "not switched on in time" not in o) and end == st and ADDR not in o, (seq, o[-600:]))
+e, o, c, g, du, end, st, s = run("hist", secs="6", wait=5)
+check("TEST7 normal run: history cleaned, BTHS on before the offer, the phone joins",
+      "BTHS entries removed" in o and "BTHS SWITCHED ON" in o and "JOINED" in o and end == st, o[-700:])
+e, o, c, g, du, end, st, s = run("plain")
+check("TEST7 BTHS already on (the user's car): the history is not read or touched", not any("ConnectionHistory" in x for x in c) and "JOINED" in o, o[-300:])
+del os.environ["AABT_RETRY"]
 e, o, c, g, du, end, st, s = run("full"); check("no free place: says so, bytes back", "does not open" in o and end == st)
 e, o, c, g, du, end, st, s = run("plain", creds="\n\n\n"); check("no Wi-Fi details: nothing changed", e == 1 and end == st and not c)
 for w in (A + 5, R + 20, 0x11b670, PREC, PREJ, PREJ2, ROOM + 50, ROOM + 150):

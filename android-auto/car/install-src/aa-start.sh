@@ -65,6 +65,9 @@ if grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
                 pid=$(pidin -F "%a %n" 2> /dev/null | grep PSSBSSProcess | sed -n '1s/^ *\([0-9]*\).*/\1/p')
             done
             [ $b = 0 ] && sleep ${AABTWAIT:-2}
+            # TEST6: switch BTHS on early (only if the car has it off), long before the phone comes; nothing is offered yet.
+            # After one good start the phone tries Android Auto at every start, and a switch-on at 3.5 min was refused (issue 3).
+            [ $b = 0 ] && $D/aa-bt $pid ${AABTEARLY:-180} early >> $R/aa-bt.log 2>&1 < /dev/null
             # announce only once the MMI has settled: held knocks came every 5-10 s and paused the music 11 times (car, 2026-12-25).
             # Test: does the phone (it knows Android Auto in this car) find a late announcement by itself?
             [ $b = 0 ] && [ -f $R/mmi-starting ] && { while [ -f $R/mmi-starting ] && [ ! -f $R/stop ]; do sleep 2; done

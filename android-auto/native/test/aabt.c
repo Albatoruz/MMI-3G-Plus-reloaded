@@ -46,12 +46,135 @@ static const unsigned char AA_ID[17]  = "\x4d\xe1\x7a\x00\x52\xcb\x11\xe6\xbd\xf
 
 static volatile int stop; static int as = -1, dev_r = -1, dev_w = -1, callno, handle, bths, linked, reading, writing; static unsigned base; static time_t t0, t_end;
 static const char *svc = "SPPCRD"; static int cur; static char pend_addr[48];   /* which of the two names the phone came in on */
+/* TEST (2026-12-28, issue 3): BTHS is never opened and the phone is accepted on SPPCRD's own handle. On cars whose Bluetooth handset
+   holds BTHS, BTHS never opens; if the phone still knocks without it, this way works on every car. Switched on by the file
+   /mnt/efs-persist/mmi3gplus/aa-bt-sppcrd (or AABT_SPPCRD_ONLY for the PC test); without it nothing changes. */
+static int sppcrd_only(void)
+{
+    static int v = -1; const char *f = getenv("AABT_SPPCRD_FILE"); struct stat st;
+    if (v < 0) v = getenv("AABT_SPPCRD_ONLY") || !stat(f ? f : "/mnt/efs-persist/mmi3gplus/aa-bt-sppcrd", &st);
+#ifdef AABT_SPPCRD_TEST
+    /* the test build for other cars (Discord / issue 3): SPPCRD only by itself; the file aa-bt-bths switches the old way back */
+    if (!getenv("AABT_SPPCRD_ONLY")) v = stat("/mnt/efs-persist/mmi3gplus/aa-bt-bths", &st) != 0;
+#endif
+    return v;
+}
+/* TEST4 (2026-12-28, issue 3): on some cars Audi's Bluetooth has BTHS switched off (its own service list says BSS_GAP_FALSE), and
+   then BTHS never opens and the phone never knocks. We switch it on in memory (BSS_GAP_EnabledServicesSet, nothing is saved: an MMI
+   restart undoes it), then go the usual way. The file /mnt/efs-persist/mmi3gplus/aa-bt-no-enable leaves it alone. */
+static int svc_state = -1;   /* BTHS in the car's list: -1 not asked yet, 0 off, 1 on, 2 not in the list / unknown */
+static int enabling;         /* 1 while our switch-on request runs */
+static int may_enable(void)
+{
+    struct stat st; const char *f = getenv("AABT_NOENABLE_FILE");
+    return stat(f ? f : "/mnt/efs-persist/mmi3gplus/aa-bt-no-enable", &st) != 0;
+}
+/* LAB (2026-12-29, the user's car): two more switch files, memory only, for finding a way that needs no BTHS slot.
+   aa-bt-term-on: switch SPPCRD's own server (SPPCRD_TERM) on before Android Auto is offered.
+   aa-bt-bths-off: switch BTHS off before it is offered (the car then acts like one without a free BTHS slot).
+   With either file the car's list is read first, the change is made, the list is read again, then the usual start. */
+static int labf(const char *env, const char *name)
+{
+    struct stat st; char p[128]; const char *f = getenv(env);
+    if (!f) { sprintf(p, "/mnt/efs-persist/mmi3gplus/%s", name); f = p; }
+    return stat(f, &st) == 0;
+}
+/* Read only: the RFCOMM channel byte of each service record in Audi's Bluetooth library (K0942_4 offsets, found with the
+   library's relocations 2026-12-29). 99 / 165 are the library's placeholders, filled in when a service is registered.
+   Comparing ours (SPPCRD's record) with the handset's shows which listening server the phone's Android Auto link reaches. */
+static void say(const char *a, const char *b); static int mem(int wr, unsigned at, void *b, int n);
+static void log_channels(const char *when)
+{
+    static const struct { unsigned at; const char *name; } r[] = {
+        { 0x15f82d, "ours (SPPCRD record)" }, { 0x15fb35, "handset 143dd5d0" }, { 0x15f89d, "headset 1112" },
+        { 0x15fc19, "serial 1101" }, { 0x15f8f5, "record 1101b" }, { 0, 0 } };
+    char t[300]; int i, k = 0; unsigned char c;
+    k += sprintf(t + k, "LAB channels %s:", when);
+    for (i = 0; r[i].at; i++) k += mem(0, r[i].at, &c, 1) ? sprintf(t + k, " %s ?", r[i].name) : sprintf(t + k, " %s %u,", r[i].name, c);
+    say(t, "");
+}
+static int term_on(void) { return labf("AABT_TERMON_FILE", "aa-bt-term-on"); }
+static int bths_off(void) { return labf("AABT_BTHSOFF_FILE", "aa-bt-bths-off"); }
+static int lab_step;   /* the start: 1 the car's list asked; 2 a change asked; 3 the list asked again; 4 done (Android Auto offered) */
+static int pre_kind;   /* the change of step 2: 1 the lab files, 2 switching BTHS on (TEST5: before the offer, not after it as in test4) */
+static time_t pre_deadline;
+/* TEST5 (2026-12-29): our record gets its channel when Android Auto is offered (SPPCRD_Open). In cars where BTHS is on from the start that is
+   channel 1, where BTHS listens, and the phone knocks there (the user's car, lab). Test4 switched BTHS on only after the offer, so our record
+   may have got no listening channel (a tester: BTHS opened, no knock). So the list is read first, BTHS switched on if off, then offered. */
+static void call(const char *what);
+/* TEST6 (2026-12-29): after one good start the phone tries Android Auto from the moment Bluetooth comes up at every start,
+   and the switch-on at 3.5 minutes was refused (a tester). So: (1) an EARLY run ("aa-bt PID SECONDS early", from aa-start as
+   soon as Audi's Bluetooth program is up) only switches BTHS on, retrying every 10 s, and offers nothing; (2) the normal
+   run retries a refused switch-on every 20 s and then offers Android Auto again; (3) Audi's own error lines are logged. */
+static int early;                 /* 1 = the early run: switch BTHS on, nothing else */
+static time_t enable_again; static int enable_tries, reoffer;
+static int retry_s(int d) { const char *v = getenv("AABT_RETRY"); return v ? atoi(v) : d; }   /* the variable: for the PC test only */
+static void masked(const char *what, const char *s);
+static void slog_lines(void)
+{   /* the last lines of Audi's system log about the switch-on, addresses hidden by masked() */
+#ifdef __QNXNTO__
+    static char keep[16][300]; int k = 0, i; char l[300]; FILE *f = popen("sloginfo 2>/dev/null", "r");
+    if (!f) return;
+    while (fgets(l, sizeof l, f))
+        if (strstr(l, "EnabledService") || strstr(l, "BDM_") || strstr(l, "bths") || strstr(l, "BTHS") || strstr(l, "btser") || strstr(l, "historyOpen"))
+            { l[strcspn(l, "\r\n")] = 0; strcpy(keep[k++ % 16], l); }
+    pclose(f);
+    if (!k) { say("Audi's log has no lines about it", ""); return; }
+    for (i = k > 16 ? k - 16 : 0; i < k; i++) masked("Audi's log: ", keep[i % 16]);
+#endif
+}
+/* TEST7 (2026-12-30): after one good start the car refused the switch-on at every later start (two testers), while a
+   new pairing made it work once again. A new pairing clears the car's saved connection history; a good start adds "this phone,
+   BTHS" to it. So in cars where BTHS is off from the start (no Audi handset there: any BTHS entry is ours), the BTHS entries are
+   removed from the history before BTHS is switched on. Other entries (calls, music) are left alone.
+   Results (2026-12-30): in one tester's car the history held no BTHS entry and the early switch-on (about 1.5 min after the MMI
+   starts) worked at every start. In another the first start found one BTHS entry, removed it, and the switch-on was still refused
+   for that whole start; the next starts had no entry and worked. So an entry at power-on blocks the switch-on, and removing it
+   helps from the next start on. */
+static int hist_next;   /* the lab_step to go on with after the history: 2 the first switch-on, 5 a later try */
+static void start_hist(int next) { hist_next = next; say("reading the car's connection history first", ""); call("BSS_GAP_ConnectionHistoryGet"); }
+static void enable_now(void) { pre_deadline = time(0) + 10; lab_step = hist_next; call("BSS_GAP_EnabledServicesSet enable_list={ BSS_GAP_TRUE } service_list={ 'BTHS' }"); }
+static void on_history(const char *m, int ok)
+{   /* address_list={ 'a', 'b' } service_list={ 'HFPGW', 'BTHS' }: the n-th address belongs to the n-th service */
+    static char adr[40][24], svcn[40][24]; int na = 0, ns = 0, i, gone = 0; const char *p; char t[100];
+    if (ok) {
+        for (p = strstr(m, "address_list={"); p && na < 40 && (p = strchr(p, '\'')); ) { const char *q = strchr(p + 1, '\''); if (!q || q > strstr(m, "service_list={")) break; snprintf(adr[na++], 24, "%.*s", (int)(q - p - 1), p + 1); p = q + 1; }
+        for (p = strstr(m, "service_list={"); p && ns < 40 && (p = strchr(p, '\'')); ) { const char *q = strchr(p + 1, '\''); if (!q || (strchr(p, '}') && q > strchr(p, '}'))) break; snprintf(svcn[ns++], 24, "%.*s", (int)(q - p - 1), p + 1); p = q + 1; }
+    }
+    sprintf(t, "connection history: %d entries", ok ? (na < ns ? na : ns) : -1); say(t, "");
+    for (i = 0; i < na && i < ns; i++) {
+        if (strcmp(svcn[i], "BTHS")) continue;
+        { char q[120]; sprintf(q, "BSS_GAP_ConnectionHistoryEntryRemove address='%s' service='BTHS'", adr[i]); call(q); gone++; }
+    }
+    sprintf(t, gone ? "RESULT: %d BTHS entries removed from the history (left from an earlier Android Auto start)" : "no BTHS entries in the history", gone); say(t, "");
+    if (early || hist_next == 5 || hist_next == 2) { char n[64]; sprintf(n, "switching BTHS on, try %d", enable_tries); say(n, ""); enable_now(); }
+}
+static void offer(const char *why) { lab_step = 4; say(why, ""); call("BSS_SPPCRD_Open"); }
+/* the list answer: enable_list={ A, B, ... } service_list={ 'X', 'Y', ... }; the n-th flag belongs to the n-th name */
+static int bths_flag(const char *m)
+{
+    const char *e = strstr(m, "enable_list={"), *l = strstr(m, "service_list={"); int i, n = -1;
+    if (!e || !l) return 2;
+    l += 14;
+    for (i = 0; *l && *l != '}'; ) {
+        if (*l == '\'') { const char *q = strchr(l + 1, '\''); if (!q) return 2; if (q - l - 1 == 4 && !strncmp(l + 1, "BTHS", 4)) { n = i; break; } i++; l = q + 1; }
+        else l++;
+    }
+    if (n < 0) return 2;
+    e += 13;
+    for (i = 0; *e && *e != '}'; i++) {
+        while (*e == ' ' || *e == ',') e++;
+        if (i == n) return !strncmp(e, "BSS_GAP_TRUE", 12) ? 1 : !strncmp(e, "BSS_GAP_FALSE", 13) ? 0 : 2;
+        while (*e && *e != ',' && *e != '}') e++;
+    }
+    return 2;
+}
 static void on_sig(int s) { (void)s; stop = 1; }
 static void on_wake(int s) { (void)s; }      /* SIGALRM only wakes the read up (housekeeping, time limit); it must never stop us */
 /* the diary on the flash (see aa-hu): only the important lines, so that they survive a restart */
 static void say(const char *a, const char *b)
 {
-    static const char *const keep[] = { "RESULT", "MMI clock", "has settled", "talk ended", "dropping", "did not call", "failed", "session has ended", "PROBLEM", "back as before", 0 };
+    static const char *const keep[] = { "RESULT", "MMI clock", "has settled", "talk ended", "dropping", "did not call", "failed", "session has ended", "PROBLEM", "back as before", "TEST", "LAB", 0 };
     const char *d = getenv("AABT_DIARY"); int i; FILE *f; struct stat st; time_t now = time(0); struct tm *c;
     printf("%4d s  %s%s\n", (int)(now - t0), a, b);
     if (!d) d = "/mnt/efs-persist/mmi3gplus/aa-diary.log";
@@ -199,11 +322,21 @@ static int field(const char *m, const char *name, char *o, int max)
     o[k] = 0; return 1;
 }
 static int form;   /* tries so far; the phone knocks again every few seconds and each knock is answered the same way */
+static time_t bths_again; static int bths_tries;   /* BTHS did not open: tried again every 20 s, 30 times (issue 3: on a busy MMI it never
+                                                     opened, and without it the phone never knocks) */
+static int hfp_failed;                               /* the MMI's own hands-free link failed: told once in the log */
 static time_t retry_at;    /* a failed accept is tried once more by itself: after a drop the first accept failed, the next one on the same channel
                               worked, and waiting for the phone's next knock cost a music pause (car, 2026-12-25) */
 static void accept_next(void)
 {   /* the one way that works (trial 2026-12-24): the knock comes as BTHS, accepted on BTHS's own handle, parameters separated by spaces */
     char s[160];
+    if (sppcrd_only()) {
+        if (handle <= 0) return;
+        svc = "SPPCRD"; cur = handle; form++; retry_at = 0;
+        sprintf(s, "BSS_SPPCRD_Connect handle=%d address='%.40s'", cur, pend_addr);
+        { char t[60]; sprintf(t, "accept on SPPCRD (test), try %d", form); say(t, ""); }
+        soft = 1; call(s); soft = 0; return;
+    }
     if (bths <= 0) { if (bths == 0) { bths = -1; say("opening the other name (BTHS) to accept it", ""); call("BSS_BTHS_Open"); } return; }
     svc = "BTHS"; cur = bths; form++; retry_at = 0;
     sprintf(s, "BSS_BTHS_Connect handle=%d address='%.40s'", cur, pend_addr);
@@ -239,6 +372,20 @@ static void housekeeping(void)
     FILE *g = fopen(flag_path(), "r"); int now = g != 0, ready = aa_listens(); time_t t = time(0);
     if (g) fclose(g);
     if (!ready) listens_since = 0; else if (!listens_since) listens_since = t;
+    if (lab_step == 6 && pre_deadline && t >= pre_deadline) { say("no answer about the history: switching BTHS on anyway", ""); enable_now(); return; }
+    if (early) {
+        if (enable_again && t >= enable_again) { enable_again = 0; lab_step = 1; pre_deadline = t + 10; call("BSS_GAP_SupportedServicesGet"); }
+        else if (lab_step && lab_step < 4 && pre_deadline && t >= pre_deadline) { pre_deadline = t + 10; lab_step = 1; call("BSS_GAP_SupportedServicesGet"); }
+        return;
+    }
+    if (enable_again && t >= enable_again && lab_step == 4 && svc_state == 0) {
+        enable_again = 0; enable_tries++; lab_step = 6; pre_deadline = t + 10; start_hist(5); return;
+    }
+    if (lab_step && lab_step < 4 && pre_deadline && t >= pre_deadline) { offer("no answer from the car's Bluetooth about its services: offering Android Auto anyway"); return; }
+    if (bths_again && t >= bths_again && bths == 0 && handle > 0) {
+        char n[16]; bths_again = 0; bths_tries++; sprintf(n, "%d", bths_tries);
+        say("opening the other name (BTHS) again, try ", n); bths = -1; call("BSS_BTHS_Open"); return;
+    }
     if (retry_at && t >= retry_at && !linked && pend_addr[0] && handle > 0) { retry_at = 0; say("accepting once more (RESULT: second try without a new knock)", ""); accept_next(); return; }
     if (now) {
         static time_t since;
@@ -270,7 +417,16 @@ static void housekeeping(void)
     }
 }
 /* No timer signal: a read waiting at Audi's Bluetooth device does not survive one (it ended aa-bt after 2 s, car 2026-12-24). A thread looks instead. */
-static void *hk_thread(void *a) { while (!stop) { sleep(2); if (!stop) housekeeping(); } return a; }
+static void *hk_thread(void *a)
+{   /* the stop signals go to the main thread only: caught here they set stop, but the main thread went on waiting in read()
+     * for the next Bluetooth message, so aa-bt did not end on kill -TERM (issue 3) */
+#ifndef _WIN32
+    sigset_t m; sigemptyset(&m); sigaddset(&m, SIGTERM); sigaddset(&m, SIGINT); sigaddset(&m, SIGHUP); sigaddset(&m, SIGALRM);
+    pthread_sigmask(SIG_BLOCK, &m, 0);
+#endif
+    while (!stop) { sleep(2); if (!stop) housekeeping(); }
+    return a;
+}
 static void lost(void) { linked = reading = writing = q_n = in_n = 0; }
 
 static void message(char *m)
@@ -280,7 +436,14 @@ static void message(char *m)
         if (strstr(m, "BSS_GAP_SERVICE_REQUEST ")) {
             field(m, "service", e, sizeof e); say("the phone asks for service ", e);
             if (!field(m, "address", a, 40) || strlen(a) < 12) return;
-            if (strcmp(e, "BTHS")) return;        /* the phone's Android Auto always knocks as BTHS (car, 2026-12-24) */
+            if (strcmp(e, "BTHS") && !(sppcrd_only() && (!strcmp(e, "SPPCRD") || !strcmp(e, "SPPCRD_TERM")))) return;   /* the phone's Android Auto always knocks as BTHS (car, 2026-12-24) */
+            {   /* TEST5: Audi's own Bluetooth handset knocks as BTHS too; answered by us, it could not connect (the user's car, 2026-12-29).
+                   Its name has AUDI_BTHS (green menu): that knock is left to Audi. The name itself is never written to the log. */
+                char nm[80]; field(m, "name", nm, sizeof nm);
+                if (strstr(nm, "AUDI_BTHS") || strstr(nm, "Audi_BTHS") || strstr(nm, "BTHS")) { say("an Audi handset asks: left to Audi (RESULT: handset not touched)", ""); return; }
+            }
+            if (sppcrd_only()) say("RESULT (test): the phone knocked without BTHS open, as ", e);
+            { static int once; if (!once++) log_channels("at the first knock"); }
             if (handle <= 0) { say("not offered right now: not answered", ""); return; }
             {   const char *h = getenv("AABT_HOLD_FLAG"); FILE *g = fopen(h ? h : "/fs/tmpfs/aa/mmi-starting", "r"); static int held;
                 if (g) {         /* the MMI's own start-up still runs: a connection now broke once or twice (car, 2026-12-25); the phone knocks again later */
@@ -302,7 +465,10 @@ static void message(char *m)
             strcpy(pend_addr, a);
             accept_next();
         } else if (strstr(m, "BSS_SPPCRD_DISCONNECTED") || strstr(m, "BSS_BTHS_DISCONNECTED")) { field(m, "reason", e, sizeof e); say("Bluetooth talk ended: ", e); lost(); }
-        else if (strstr(m, "BSS_GAP_SERVICE_REQUEST_")) { field(m, "service", e, sizeof e); say(strstr(m, "_ERROR") ? "service request failed: " : "service request finished: ", e); }
+        else if (strstr(m, "BSS_GAP_SERVICE_REQUEST_")) { field(m, "service", e, sizeof e);
+            if (strstr(m, "_ERROR") && strstr(e, "HFP") && !hfp_failed) { hfp_failed = 1;
+                say("note: the MMI's own hands-free link to the phone failed. Wireless Android Auto starts only on a phone connected as a hands-free phone: check that calls work, and the green menu's TEL_Settings (HFP / BT activation)", ""); }
+            say(strstr(m, "_ERROR") ? "service request failed: " : "service request finished: ", e); }
         return;
     }
     if ((strstr(m, "BTHS") || !strncmp(m, "ERR", 3)) && !strstr(m, "data=")) masked("got: ", m);
@@ -314,15 +480,25 @@ static void message(char *m)
         if (!ok || handle < 1) { say("RESULT: Audi's program does not open the service: ", e); stop = 1; }
         else {
             say("RESULT: ANNOUNCED. The car now offers Android Auto over Bluetooth", "");
+            log_channels("at the announcement");
             /* open the other name now: opened only at the first knock, accepting failed almost every time, and the phone's next knock came 20 s later */
-            if (bths == 0) { bths = -1; say("opening the other name (BTHS) now, for the first knock", ""); call("BSS_BTHS_Open"); }
+            if (sppcrd_only()) say("TEST: SPPCRD only, BTHS is not opened (file aa-bt-sppcrd)", "");
+            else if (svc_state < 0 || enabling) { if (!bths_again) bths_again = time(0) + 8; say("waiting for the car's list of Bluetooth services before opening BTHS", ""); }
+            else if (bths == 0) { bths = -1; say("opening the other name (BTHS) now, for the first knock", ""); call("BSS_BTHS_Open"); }
         }
     } else if (strstr(m, "BSS_BTHS_Close")) { bths = 0; lost(); say("the other name (BTHS) closed", "");
     } else if (strstr(m, "BSS_SPPCRD_Close")) { handle = 0; say("Android Auto is not offered for now", "");
+        if (reoffer) { reoffer = 0; bths = bths > 0 ? bths : 0; offer("offering Android Auto again (BTHS is on now)"); }
     } else if (strstr(m, "BSS_BTHS_Open")) {
         field(m, "handle", h, sizeof h);
-        if (!ok || atoi(h) < 1) { say("the other name (BTHS) does not open: ", e); bths = 0; return; }   /* tried again at the next knock */
-        bths = atoi(h); say("the other name (BTHS) is open", "");
+        if (!ok || atoi(h) < 1) {
+            say("the other name (BTHS) does not open: ", e); bths = 0;
+            if (handle > 0 && bths_tries < 30) { const char *v = getenv("AABT_BTHS_AGAIN"); bths_again = time(0) + (v ? atoi(v) : 20);   /* the variable: for the PC test only */
+                say("trying to open it again in 20 s (the phone knocks only once it is open)", ""); }
+            else if (bths_tries >= 30) say("RESULT: BTHS never opened in 10 minutes: no wireless Android Auto this time (see TESTERS.md, wireless)", "");
+            return;
+        }
+        bths = atoi(h); say("the other name (BTHS) is open", ""); bths_again = 0;
         if (pend_addr[0]) accept_next();
     } else if (strstr(m, "BSS_SPPCRD_Connect") || strstr(m, "BSS_BTHS_Connect")) {
         if (!ok) {
@@ -341,6 +517,68 @@ static void message(char *m)
         if (!ok) say("reading: ", e); else if (*p) say("PROBLEM: the data is not plain hex", "");
         from_phone(); if (ok) want_read();
     } else if (strstr(m, "RegisterEvents")) say("listening for requests: ", e);
+    else if (strstr(m, "SupportedServicesGet") && (lab_step == 1 || lab_step == 3)) {
+        masked(lab_step == 1 ? "Bluetooth services (RESULT: list): " : "Bluetooth services after the change (RESULT: list): ", m);
+        svc_state = ok ? bths_flag(m) : 2;
+        say(svc_state == 1 ? "BTHS is switched on in this car" : svc_state == 0 ? "RESULT: BTHS is switched OFF in this car's Bluetooth" : "BTHS: not in the list, going on as usual", "");
+        if (early && lab_step == 1) {
+            if (svc_state != 0) { say(svc_state == 1 ? "EARLY: BTHS is on, nothing to do (RESULT: early done)" : "EARLY: BTHS not in the list, nothing to do", ""); stop = 1; return; }
+            pre_kind = 2; enable_tries++; say("EARLY: BTHS is off", ""); lab_step = 6; pre_deadline = time(0) + 10; start_hist(2); return;
+        }
+        if (lab_step == 1) {
+            char q[200]; q[0] = 0;
+            if (term_on() || bths_off()) {
+                pre_kind = 1;
+                if (term_on() && bths_off()) strcpy(q, "BSS_GAP_EnabledServicesSet enable_list={ BSS_GAP_TRUE, BSS_GAP_FALSE } service_list={ 'SPPCRD_TERM', 'BTHS' }");
+                else if (term_on()) strcpy(q, "BSS_GAP_EnabledServicesSet enable_list={ BSS_GAP_TRUE } service_list={ 'SPPCRD_TERM' }");
+                else strcpy(q, "BSS_GAP_EnabledServicesSet enable_list={ BSS_GAP_FALSE } service_list={ 'BTHS' }");
+            } else if (svc_state == 0 && !sppcrd_only()) {
+                if (may_enable()) { pre_kind = 2; enable_tries++;
+                                    say("TEST5: switching BTHS on in memory before Android Auto is offered (an MMI restart undoes it)", "");
+                                    lab_step = 6; pre_deadline = time(0) + 10; start_hist(2); return; }
+                else say("not switching BTHS on (file aa-bt-no-enable)", "");
+            }
+            if (q[0]) { lab_step = 2; pre_deadline = time(0) + 10; call(q); return; }
+        }
+        offer(lab_step == 3 ? "offering Android Auto now (after the change)" : "offering Android Auto now");
+        return;
+    }
+    else if (strstr(m, "ConnectionHistoryGet")) { on_history(m, ok); return; }
+    else if (strstr(m, "ConnectionHistoryEntryRemove")) { say(ok ? "history entry removed" : "the history entry could not be removed: ", ok ? "" : e); return; }
+    else if (strstr(m, "EnabledServicesSet") && lab_step == 5) {     /* a later try of the normal run */
+        masked("switching BTHS on again: ", m); lab_step = 4;
+        if (ok) { say("RESULT: BTHS SWITCHED ON (later try): offering Android Auto again", ""); svc_state = 1; enable_again = 0;
+                  if (handle > 0) { char q[60]; reoffer = 1; sprintf(q, "BSS_SPPCRD_Close handle=%d", handle); call(q); } else offer("offering Android Auto now"); }
+        else { say("the car refused again: ", e); slog_lines(); if (enable_tries < 30) enable_again = time(0) + retry_s(20); else say("RESULT: BTHS could not be switched on in 10 minutes", ""); }
+        return;
+    }
+    else if (strstr(m, "EnabledServicesSet") && lab_step == 2) {
+        masked(pre_kind == 1 ? "LAB change: " : "switching BTHS on: ", m);
+        if (pre_kind == 1) say(ok ? "RESULT: LAB change accepted" : "RESULT: LAB change refused: ", ok ? "" : e);
+        else say(ok ? "RESULT: BTHS SWITCHED ON" : "RESULT: the car refused to switch BTHS on: ", ok ? "" : e);
+        if (pre_kind == 2 && !ok) slog_lines();
+        if (early) {
+            if (ok) { svc_state = 1; say("RESULT: early done", ""); stop = 1; return; }
+            lab_step = 1; enable_again = time(0) + retry_s(10); return;          /* the list is asked again in 10 s */
+        }
+        if (pre_kind == 2 && !ok && enable_tries < 30) enable_again = time(0) + retry_s(20);
+        lab_step = 3; pre_deadline = time(0) + 10; call("BSS_GAP_SupportedServicesGet"); return;
+    }
+    else if (strstr(m, "SupportedServicesGet")) {
+        masked("Bluetooth services (RESULT: list): ", m);
+        svc_state = ok ? bths_flag(m) : 2;
+        say(svc_state == 1 ? "BTHS is switched on in this car" : svc_state == 0 ? "RESULT: BTHS is switched OFF in this car's Bluetooth" : "BTHS: not in the list, going on as usual", "");
+        if (svc_state == 0 && may_enable() && !sppcrd_only() && !bths_off()) {
+            enabling = 1; say("TEST4: switching BTHS on in memory (an MMI restart undoes it)", "");
+            call("BSS_GAP_EnabledServicesSet enable_list={ BSS_GAP_TRUE } service_list={ 'BTHS' }"); return;
+        }
+        if (svc_state == 0 && !may_enable()) say("not switching BTHS on (file aa-bt-no-enable)", "");
+        if (handle > 0 && bths == 0 && !sppcrd_only()) { bths_again = 0; bths = -1; say("opening the other name (BTHS) now, for the first knock", ""); call("BSS_BTHS_Open"); }
+    } else if (strstr(m, "EnabledServicesSet")) {
+        enabling = 0; masked("switching BTHS on: ", m);
+        say(ok ? "RESULT: BTHS SWITCHED ON" : "RESULT: the car refused to switch BTHS on: ", ok ? "" : e);
+        if (handle > 0 && bths == 0 && !sppcrd_only()) { bths_again = 0; bths = -1; say("opening the other name (BTHS) now, for the first knock", ""); call("BSS_BTHS_Open"); }
+    }
     else { m[60] = 0; if (!strstr(m, "address")) say("other answer: ", m); }
 }
 
@@ -398,25 +636,29 @@ int main(int c, char **v)
     if (find(v[1])) return 1;
     if (c > 2 && !strcmp(v[2], "undo")) return undo();
     own = c > 3 && !strcmp(v[3], "own");
+    early = c > 3 && !strcmp(v[3], "early");
     if (own) { if (!own_wifi("/dev/scp_nws", 0)) { say("the MMI did not give its Wi-Fi details: nothing changed", ""); return 1; } say("Wi-Fi details taken from the MMI itself", ""); }
     else if (c > 2 && !strcmp(v[2], "nwstest")) { int r = own_wifi(v[3], v[4]); unsigned h = 0; for (i = 0; wifi[1][i]; i++) h = h * 31 + (unsigned char)wifi[1][i];
         printf("nwstest %s ssid %s key length %d hash %08x ap %s\n", r ? "ok" : "FAILED", wifi[0], (int)strlen(wifi[1]), h, wifi[2]); return !r; }
+    else if (early) say("EARLY run: only switching BTHS on if it is off (nothing offered, nothing changed in memory)", "");
     else for (k = 0; k < 3; k++) { for (i = 0; read(0, &ch, 1) == 1 && ch != '\n'; ) if (ch != '\r' && i < 70) wifi[k][i++] = ch; wifi[k][i] = 0; }
-    if (!wifi[0][0] || !wifi[1][0] || strlen(wifi[2]) != 17) { say("the Wi-Fi's details did not arrive: nothing changed", ""); return 1; }
+    if (!early && (!wifi[0][0] || !wifi[1][0] || strlen(wifi[2]) != 17)) { say("the Wi-Fi's details did not arrive: nothing changed", ""); return 1; }
 #ifdef __QNXNTO__
     {   struct sigaction s, w; memset(&s, 0, sizeof s); s.sa_handler = on_sig; memset(&w, 0, sizeof w); w.sa_handler = on_wake;
         sigaction(SIGALRM, &w, 0); sigaction(SIGTERM, &s, 0); sigaction(SIGINT, &s, 0); sigaction(SIGHUP, &s, 0); signal(SIGPIPE, SIG_IGN); }
-    if ((dev_r = dev_w = open(c > 3 && !own ? v[3] : "/dev/scp_pss", O_RDWR)) < 0) { say("no Bluetooth device: ", strerror(errno)); return 1; }
+    if ((dev_r = dev_w = open(c > 3 && !own && !early ? v[3] : "/dev/scp_pss", O_RDWR)) < 0) { say("no Bluetooth device: ", strerror(errno)); return 1; }
 #else
     dev_r = 0; dev_w = 2; (void)on_sig; (void)on_wake;
 #endif
     forever = c > 2 && !strcmp(v[2], "0");          /* 0 = until stopped (the car's own start) */
     t_end = forever ? (time_t)0x7fffffff : t0 + (c > 2 ? atoi(v[2]) : 120);
-    if ((k = put()) < 0) { say("the trial can't start", ""); if (k == -2) undo(); return 1; }
-    say("service number changed in memory", "");
+    if (!early) { if ((k = put()) < 0) { say("the trial can't start", ""); if (k == -2) undo(); return 1; }
+    say("service number changed in memory", ""); }
     order("CTRL REGS " ME " GCF_Version='1.0' INFO='Android Auto' VERSION='1.0' CONFIG={ };"); order("CTRL REGA " ME " ADDR=" ME " ;"); order("CTRL REGF " ME " ;");
-    call("BSS_GAP_RegisterEvents event_list={ 'BSS_GAP_SERVICE_REQUEST', 'BSS_GAP_SERVICE_REQUEST_COMPLETE', 'BSS_GAP_SERVICE_REQUEST_ERROR' }");
-    call("BSS_SPPCRD_Open");
+    if (!early) call("BSS_GAP_RegisterEvents event_list={ 'BSS_GAP_SERVICE_REQUEST', 'BSS_GAP_SERVICE_REQUEST_COMPLETE', 'BSS_GAP_SERVICE_REQUEST_ERROR' }");
+    if (term_on() || bths_off()) say("LAB: changing services first:", term_on() && bths_off() ? " SPPCRD_TERM on, BTHS off" : term_on() ? " SPPCRD_TERM on" : " BTHS off");
+    lab_step = 1; pre_deadline = time(0) + 10;
+    call("BSS_GAP_SupportedServicesGet");          /* first the car's list (and a change if needed), only then Android Auto is offered */
     {   pthread_t th; if (pthread_create(&th, 0, hk_thread, 0)) say("no housekeeping thread: a broken session needs the phone's Wi-Fi off/on", ""); else pthread_detach(th); }
     while (!stop && time(0) < t_end) {
         if (!forever) alarm((unsigned)(t_end - time(0)) + 1);          /* the trial's time limit only */
@@ -435,7 +677,8 @@ int main(int c, char **v)
     alarm(0); stop = 0;
     if (bths > 0) { char s[60]; sprintf(s, "BSS_BTHS_Close handle=%d", bths); call(s); }
     if (handle > 0) { char s[60]; sprintf(s, "BSS_SPPCRD_Close handle=%d", handle); call(s); sleep(1); say("service closed", ""); }
-    bad = undo();
+    bad = early ? 0 : undo();
+    if (early && enable_tries && svc_state == 0) say("RESULT: EARLY: BTHS not switched on in time (the normal run tries again)", "");
     if (dev_r > 2) close(dev_r);
     memset(wifi, 0, sizeof wifi); return bad;
 }

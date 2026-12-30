@@ -50,6 +50,21 @@ report() {
         df -k
         [ -f "${RUN}/aa.log" ] && cp "${RUN}/aa.log" "${SDPATH}/aa-log.txt"
     } >> "${SDPATH}/report.txt" 2>/dev/null
+    save_logs
+}
+# All our logs in one folder on the card (logs/), ready to send. Bluetooth addresses become "(address)"; the Wi-Fi password is never logged.
+HX='[0-9A-Fa-f][0-9A-Fa-f]'
+save_logs() {
+    _ld="${SDPATH}/logs"
+    mkdir -p "$_ld" 2>/dev/null || return 0
+    for _f in "${RUN}/aa.log" "${RUN}/aa-bt.log" "${RUN}/aa-bt.log.1" "${RUN}/aa-wifi.txt" "${STATE}/aa-diary.log" "${STATE}/aa-diary.log.1" \
+              "${STATE}/aa-last.log" "${STATE}/start.log" "${STATE}/aa.conf" "${SDPATH}/report.txt" "${SDPATH}/log.txt"; do
+        [ -f "$_f" ] || continue
+        _n="${_f##*/}"; case "$_n" in *.txt) ;; *) _n="${_n}.txt" ;; esac
+        sed -e "s/${HX}:${HX}:${HX}:${HX}:${HX}:${HX}/(address)/g" "$_f" > "${_ld}/${_n}" 2>/dev/null || rm -f "${_ld}/${_n}"
+    done
+    { echo "App connect logs, $(date)"; echo "Send this whole folder. Bluetooth addresses are hidden; read the files first if you want: they can name your phone."; } > "${_ld}/README.txt" 2>/dev/null
+    return 0
 }
 # One result picture: with our own aa-show, or with the picture program of the tester's own update media, which holds the screen until it is stopped.
 show_result() {

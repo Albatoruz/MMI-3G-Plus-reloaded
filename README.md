@@ -8,7 +8,7 @@
 > **You need your own Android Auto head unit certificate** (`hu.crt` and `hu.key`). **None is included**, and we cannot give you one or help you find one.
 > Without it Android Auto cannot connect, and the install card stops before it changes anything.
 
-Android Auto on the Audi MMI 3G+ (HN+R), running on the MMI itself: no extra box. **Wireless** through the car's own Bluetooth and Wi-Fi (works, tested in 1 car), or with the phone on the AMI port.
+Android Auto on the Audi MMI 3G+ (HN+R), running on the MMI itself: no extra box. **Wireless** through the car's own Bluetooth and Wi-Fi (works, tested in 3 cars), or with the phone on the AMI port.
 Work in progress, tested mainly on **one** car: Audi A8 D4, software `HN+R_EU_AU_K0942_4`. Not affiliated with Audi or Google.
 
 Phones it was tested with: a Xiaomi and a Poco.
@@ -22,7 +22,7 @@ In the main test car. "Short" = seen working, but not yet proven over many drive
 
 | | |
 |---|---|
-| **Wireless Android Auto** | **works, tested in 1 car**: through the car's own Bluetooth and Wi-Fi, no extra box. Starts by itself after the MMI starts; music, Waze voice, assistant and reversing camera worked. One car, two phones so far |
+| **Wireless Android Auto** | **works, tested in 3 cars**: through the car's own Bluetooth and Wi-Fi, no extra box. Starts by itself after the MMI starts; music, Waze voice, assistant and reversing camera worked. One car, two phones so far |
 | Android Auto over the USB cable | full screen, sharp and smooth, decoded by the MMI's own video chip |
 | Waze and Maps voice | through the car's speakers; the music is turned down and comes back |
 | Assistant | with the car's own microphone, also wirelessly. Worked with two phones in two cars, not with a third phone |
@@ -62,12 +62,14 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 | Car | Software | Result |
 |---|---|---|
 | Audi A8 D4 (main test car) | `HN+R_EU_AU_K0942_4` | everything in the table above; wireless since v0.4. Google Earth switched off |
-| Audi A4 B8.5 (a tester) | `HN+_EU_AU3G_K0942_3` | **v0.4 over USB works**, with a Galaxy S25 Ultra. Wireless not yet: the car's own Wi-Fi was not running (see "Good to know") |
+| Audi A4 B8.5 (a tester) | `HN+_EU_AU3G_K0942_3` | **USB works** (since v0.4), with a Galaxy S25 Ultra. **Wireless works** with the v0.5.7 fix (no Audi handset in the car), after switching the car's Wi-Fi on and pairing the phone again once; the first start after the update did not connect, the next ones did |
+| Audi A6 C7 (a tester) | `HN+R_EU_AU_K0942_4` | **wireless works** with the v0.5.7 fix (no Audi handset, no USB port for the phone): 3 cold starts in a row |
+| Audi A8 D4 (a tester) | `HN+R_EU_AU_K0942_4` | **USB works**. Wireless not yet: this car has two Audi handsets, which use the Bluetooth service that wireless needs |
 | Audi A8 D4 (second car) | `HN+R_EU_AU_K0900` (same menu software) | **works**: v0.3 Beta installed with the install card (started over SSH). App connect, picture, assistant, reversing camera and replugging the phone worked; noticeable lag spikes with Google Earth on. USB only, wireless not tried there |
 
 ## Good to know
 - **Wireless is off until you switch it on:** App connect > Setup > "Wireless Android Auto", then restart the MMI. **Do not save the car's Wi-Fi on your phone**: if the phone already knows it, Android Auto does not start wirelessly. Forget it in the phone's Wi-Fi settings; the car hands it over by itself
-- **Wireless does not connect?** Check the car's own Wi-Fi first: **TEL > Settings > WLAN** must be switched on and set to **visible**. If there is no WLAN entry under TEL, check whether your MMI has the WLAN hardware (in the green menu, "wlan running" stays off without it). Without that hardware, wireless Android Auto is not possible natively on your car; USB still works.
+- **Wireless does not connect?** Check the car's own Wi-Fi first: **TEL > Settings > WLAN** must be switched on and set to **visible**. If there is no WLAN entry under TEL, check whether your MMI has the WLAN hardware (in the green menu, "wlan running" stays off without it). Without that hardware, wireless Android Auto is not possible natively on your car; USB still works. **WLAN entry missing although the hardware is there?** A tester (A6 C7, `HN+R_EU_AU3G_K0942_4`) got it by switching on **"NAD activation"** and **"NAD operation mode"** in the green menu, **Settings > TEL_Settings** (NAD is the car's built-in mobile data module; the 3G+ shows its WLAN with it). Not tried in our test car; without a data module the MMI may show messages about it.
 - After a **cold start**, wireless Android Auto connects about **3 min 50 s** after power-on, once the MMI has finished its own busy start-up;
   after a wake from sleep within seconds. Why, and how to switch the waiting off: [docs/WIRELESS-START.md](docs/WIRELESS-START.md)
 - **Google Earth:** the second car, with Google Earth on, had noticeable lag spikes; Google Earth used about a tenth of the processor there. The main test car has it switched off

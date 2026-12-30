@@ -4,6 +4,29 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## 2026-12-30, v0.5.7 Beta: wireless Android Auto in more cars
+**Fixed**
+- Wireless Android Auto in cars **without Audi's Bluetooth handset** (most A4 and A6): their Bluetooth has the service that the
+  phone uses for Android Auto switched off, so the phone never started wirelessly. Our part now switches it on by itself in the
+  MMI's memory, early at every start (about 1.5 minutes after power-on). Nothing is written; an MMI restart undoes it. A car that
+  never connected may need the phone paired again **once** (see TESTERS.md) (cars of two testers, A4 B8.5 and A6 C7)
+- Wireless after a restart: in those cars it worked once and then not again after the next MMI start. Fixed: 3 cold starts in a
+  row in a tester's A6 C7, and in a tester's A4 B8.5 the 2nd and 3rd start. **The first start after the update may still not
+  connect** (an old entry in the car's Bluetooth history blocks it; our part removes it, and from the next start on it works)
+- With Audi's own handset in the car: our part no longer answers the handset's Bluetooth requests, so the handset can connect
+  as before (PC; not tried yet in a car with a handset)
+- App connect's Setup page did not react to the knob in v0.5.6 (found by a tester, issue 3): the program for the MMI was built
+  before the fix for the new button-log times. The release tool now refuses a program built before its source (in the testers' test builds)
+- Wireless: when Audi's Bluetooth does not open the service at the announcement, our part tries again every 20 s for 10 minutes
+  (a tester's A8 with a busy MMI) (PC)
+- Wireless: the log says plainly when the MMI's own hands-free link to the phone fails (PC)
+- The Bluetooth part ends on a normal stop signal (PC)
+
+**New**
+- The install card copies all logs into a `logs` folder on the card, ready to send; Bluetooth addresses are hidden (testers' cars)
+
+**Not in this version** (not tried in a car yet): the version number on App connect's pages.
+
 ## 2026-12-28, v0.5.6 Beta: small fixes and a detailed log
 **New**
 - Media > Source: the "Android Auto" row has its own icon (a phone with a navigation arrow, drawn by us), instead of Audi's Jukebox icon.
