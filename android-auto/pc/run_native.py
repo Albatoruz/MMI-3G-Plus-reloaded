@@ -30,6 +30,8 @@ def main():
     ap.add_argument("--no-mic", action="store_true")
     ap.add_argument("--mute", action="store_true")
     ap.add_argument("--view", default="car", choices=("car", "full"))
+    ap.add_argument("--cluster", action="store_true", help="also ask the phone for the cluster map video (saved as cluster.h264)")
+    ap.add_argument("--cluster-rate", type=float, default=0, help="at most N cluster pictures a second (0 = as the phone sends)")
     a = ap.parse_args()
     cap = os.path.join(HERE, "capture", "native-" + time.strftime("%Y%m%d-%H%M%S"))
     os.makedirs(cap, exist_ok=True)
@@ -47,6 +49,10 @@ def main():
             args += ["--mic-cmd", "%s -hide_banner -loglevel error -f dshow -audio_buffer_size 20 -i %s "
                                   "-ac 1 -ar 16000 -f s16le -" % (q(FFMPEG), q("audio=" + dev))]
             print("microphone:", name)
+    if a.cluster:
+        args += ["--cluster-video", cap]
+        if a.cluster_rate:
+            args += ["--cluster-rate", str(a.cluster_rate)]
     if a.loop:
         args.append("--loop")
     if a.seconds:

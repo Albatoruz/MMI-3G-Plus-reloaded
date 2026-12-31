@@ -157,6 +157,7 @@ public class AppConnectPatcher implements Opcodes {
         g.instructions.insert(list(var(ILOAD, 1), var(ALOAD, 0), call(OURS + "Pictures", "get", "(IL" + h + ";)" + bm), new InsnNode(DUP),
             new JumpInsnNode(IFNULL, audi), new InsnNode(ARETURN), audi, new InsnNode(POP))); stack(g, 2);
     }
+
     /** draw(): graphics.draw(rootComposite) becomes graphics.draw(Windows.pick(rootComposite, containers, their parents, layout, terminal)). */
     static void windows() throws IOException {
         String h = "de/audi/tghu/hmi/view/HWGManager", w = OURS + "Windows", comp = "Lfi/hybrid/hwg/Composite;"; int n = 0;

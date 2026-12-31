@@ -32,7 +32,12 @@ pass in quick on uap0 inet proto tcp from 192.168.1.96/28 to 192.168.1.1 port = 
     pfctl -sr 2> /dev/null | grep 'label "mmi_aa"' > /dev/null || { pfctl -R -f $f.now > /dev/null 2>&1; rm -f $f.now $f.next; return 1; }
     rm -f $f.now $f.next; return 0
 }
-if grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
+# Android Auto switched off in App connect's Setup ("aa=0" in aa.conf): no wireless at all, aa-hu shows only App connect's pages
+aaoff=; grep "^aa=0" $P/aa.conf > /dev/null 2>&1 && aaoff=1
+# Apple CarPlay installed (its own folder, its own install card): App connect shows the two tiles, choosing CarPlay ends aa-hu with code 20
+CP=${AACP:-/mnt/mediadisk/mmi3gplus/carplay}; cpopt=
+[ -f $CP/cp-start.sh ] && [ ! -f ${AACPSTATE:-/mnt/efs-persist/mmi3gplus-carplay}/cp-disabled ] && cpopt=--carplay
+if [ -z "$aaoff" ] && grep "^wireless=1" $P/aa.conf > /dev/null 2>&1 && [ -f $D/aa-bt ]; then
     wifi="--wifi-too listen:5288"
     echo "wireless: waiting for Audi's firewall rules" > $R/aa-wifi.txt
     (   t0=$SECONDS; ok=
@@ -96,11 +101,11 @@ while [ ! -f stop ] && [ ! -f $P/aa-disabled ]; do
     fkb=
     [ -f $P/aa-frame-kb ] && fkb=$(cat $P/aa-frame-kb)
     case "$fkb" in [1-9][0-9]|[1-2][0-9][0-9]) fkb="--frame-kb $fkb" ;; *) fkb= ;; esac
-    $D/aa-hu --screen $chip $snd $mic $wifi $fkb $extra --cert $D/certs/jvc --pages $D/pages.bin --settings $P/aa.conf --capture $R > aa.log 2>&1
+    $D/aa-hu --screen $chip $snd $mic $wifi $fkb $extra $cpopt --cert $D/certs/jvc --pages $D/pages.bin --settings $P/aa.conf --capture $R > aa.log 2>&1
     e=$?
     if [ -n "$chip" ]; then
         # after a crash: aa-chip notices it and puts everything back itself (about 5 s); "off" makes sure
-        case $e in 0|10) ;; *) sleep 8; $D/aa-chip off > chip-off.log 2>&1 ;; esac
+        case $e in 0|10|20) ;; *) sleep 8; $D/aa-chip off > chip-off.log 2>&1 ;; esac
         $D/aa-chip menu > /dev/null 2>&1                 # Audi's menu, unless the reversing camera is on
     else
         [ -f aacover ] || $D/lmshow 16 > /dev/null 2>&1
@@ -112,6 +117,18 @@ while [ ! -f stop ] && [ ! -f $P/aa-disabled ]; do
     # the connection broke: a phone that is still plugged in only starts Android Auto again after a USB reset, also after a long session
     grep "phone gone / error" aa.log > /dev/null && grep "session running" aa.log > /dev/null && extra="$extra --usb-reset"
     # keep the end of a broken session: the memory disk is gone after a restart
+    if [ $e = 20 ] && [ -n "$cpopt" ]; then
+        # the user chose Apple CarPlay: aa-hu has put the video chip back and freed port 5300 and the USB. CarPlay runs in the foreground;
+        # meanwhile aa-bt leaves Android Auto knocks alone (the file carplay-running). Not a failed start.
+        echo 1 > carplay-running
+        echo "$(date +%H:%M:%S) aa-start: Apple CarPlay chosen in App connect" >> $P/aa-diary.log 2> /dev/null
+        ${AAKSH:-/bin/ksh} $CP/cp-start.sh > cp-start.log 2>&1 < /dev/null
+        c=$?
+        rm -f carplay-running
+        echo "$(date +%H:%M:%S) aa-start: Apple CarPlay ended ($c)" >> $P/aa-diary.log 2> /dev/null
+        [ $c = 4 ] && exit 0                            # 4: the video chip is not back to Audi's: no aa-hu until the next MMI start
+        extra=; fails=0; sleep 1; continue
+    fi
     [ $e != 0 ] && grep -v -e "msg=0x000" -e "sound:" aa.log | sed -n -e ':a' -e '$p' -e 'N' -e '41,$D' -e 'ba' > $P/aa-last.log 2> /dev/null
     if [ $((SECONDS - t)) -lt 60 ]; then
         fails=$((fails + 1))

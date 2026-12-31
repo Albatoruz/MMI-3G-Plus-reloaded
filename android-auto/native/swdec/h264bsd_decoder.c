@@ -43,6 +43,8 @@
     1. Include headers
 ------------------------------------------------------------------------------*/
 #include "h264bsd_decoder.h"
+
+int h264bsd_skip_deblock = 0;     /* ours: 1 = skip the deblocking filter (cheaper, a little blockier; for the cluster map) */
 #include "h264bsd_nal_unit.h"
 #include "h264bsd_byte_stream.h"
 #include "h264bsd_seq_param_set.h"
@@ -472,7 +474,7 @@ u32 h264bsdDecode(storage_t *pStorage, u8 *byteStrm, u32 len, u32 picId,
 
     if (picReady)
     {
-        h264bsdFilterPicture(pStorage->currImage, pStorage->mb);
+        if (!h264bsd_skip_deblock) h264bsdFilterPicture(pStorage->currImage, pStorage->mb);
 
         h264bsdResetStorage(pStorage);
 

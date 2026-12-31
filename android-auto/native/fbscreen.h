@@ -9,7 +9,10 @@ int  fbs_want_key(void);                            /* 1 = ask the phone for a f
 void fbs_allow(int on);                             /* 0 = App-Connect is closed: pictures do not come to the front by themselves */
 void fbs_cover(int on);                             /* 1 = reversing camera is on: neither show nor hide anything */
 int  fbs_show(void);                                /* our picture on the screen (again, e.g. after reversing) */
-enum { PG_NONE = -1, PG_CONNECT, PG_SETUP, PG_START = 13, PG_CONNECT_W = 14 };     /* PG_SETUP + 4 * focused row + 2 * autostart + wireless */
+/* pages.bin order (native/pages/make_pages.py): Android Auto's Setup = PG_SETUP + 4 * focused row + 2 * autostart + wireless (16 pages);
+   with Android Auto off PG_SETUP_OFF + 0/1 (row Android Auto / Back); the tiles PG_TILES + 4 * tile + 2 * aa + carplay; CarPlay's Setup
+   PG_CPSET + 2 * row + carplay */
+enum { PG_NONE = -1, PG_CONNECT, PG_CONNECT_W, PG_CONNECT_OFF, PG_SETUP, PG_SETUP_OFF = 19, PG_START = 21, PG_TILES = 22, PG_CPSET = 30, PG_CPSTART = 34 };
 void fbs_pages(const char *file);                   /* before use: pages.bin (native/pages/make_pages.py) */
 int  fbs_page(int n);                               /* draw a page and bring it to the front. 0 = ok */
 void fbs_hide(void);                                /* Audi's menu */

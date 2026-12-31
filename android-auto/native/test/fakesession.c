@@ -38,6 +38,12 @@ char aa_wifi_ready[600]; void aa_wifi_ready_mark(int on) { (void)on; }
 int aa_tls_prepare(const char *c, const char *k) { (void)c; (void)k; return 0; }
 long avilive_sample = 81920;
 int livefile_ready(void) { return params; }
+/* the button log (aa_session.c) and the film's mark (livefile_qnx.c): stand-ins */
+int aa_key_mark;
+void livefile_mark(void) { }
+int livefile_mark_times(double *in_ms, double *rd_ms) { (void)in_ms; (void)rd_ms; return 0; }
+void aa_path_stamp(char *c) { char *t = strstr(c, " ~w"); if (t) *t = 0; }
+void aa_path_film(int r, double in_ms, double rd_ms) { (void)r; (void)in_ms; (void)rd_ms; }
 int livefile_want_key(void) { return 0; }
 void livefile_stop(void) { }
 int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll)(char *, size_t))
@@ -51,6 +57,10 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll)(char *, 
         {   static int left; static short w[320]; static int q; FILE *g = fopen("speak", "r"); int i;       /* "N": N ms of a rising count */
             if (g) { if (fscanf(g, "%d", &left) != 1) left = 0; fclose(g); remove("speak"); if (left) { s->audio_state(5, 1); q = 0; } }
             for (i = 0; left > 0 && i < 2; i++) { int j; for (j = 0; j < 320; j++) w[j] = (short)++q; s->audio(5, (unsigned char *)w, 640); left -= 20; if (left <= 0) s->audio_state(5, 0); }
+        }
+        {   static int mleft; static unsigned mq; static short w[1920]; FILE *g = fopen("music", "r"); int i;   /* "N": N ms of music (48 kHz stereo), a count */
+            if (g) { if (fscanf(g, "%d", &mleft) != 1) mleft = 0; fclose(g); remove("music"); }
+            for (i = 0; mleft > 0 && i < 2; i++) { int j; for (j = 0; j < 1920; j++) w[j] = (short)(mq++ & 0x7fff); s->audio(4, (unsigned char *)w, 3840); mleft -= 20; }
         }
         {   static int on; int want = !access("listen", 0); unsigned char m[MIC_CHUNK];          /* file "listen" = the assistant listens */
             if (want && !on) { int e = s->mic_open(); on = 1; aa_log("fake: microphone %s", e ? "refused" : "open"); }

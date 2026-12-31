@@ -32,6 +32,9 @@ static int send_pb(int ch, int id, const pb_t *p) { return aa_send(ch, id, p->b,
 
 const char *aa_cluster_file = "/mnt/efs-persist/mmi3gplus/aa-cluster-video";
 const char *aa_cluster_save = "/fs/tmpfs/aa/cluster.h264";
+unsigned long aa_cluster_max = 3ul * 1024 * 1024;   /* how much of the cluster video is kept (the laptop test keeps more) */
+double aa_cluster_interval = 0;   /* > 0: the cluster map at most one picture per this many seconds (we hold the phone's confirmation) */
+static int cl_ack_due; static uint64_t cl_ack_sess; static double cl_ack_last;
 static int cluster_on;                  /* this session: the cluster's map video offered to the phone */
 static unsigned long cl_frames, cl_bytes, cl_saved;
 static double cl_t0;
@@ -350,6 +353,22 @@ static void hold_tick(void)
 int aa_swipe_clicks = 3;                    /* one step for three clicks, at most 4 a swipe (2 was too sensitive, car 2026-12-26) */
 static int pace_key, pace_left;
 static double pace_next;
+/* a new cluster rate during a session (laptop test; the window of 1 stays as it was set at the start) */
+void aa_cluster_rate(double r)
+{
+    aa_cluster_interval = r > 0 ? 1.0 / r : 0;
+    aa_log("cluster: rate %.1f a second from picture %lu", r, cl_frames + 1);
+}
+
+/* the cluster map's held confirmation: sent once its interval has passed, so the phone makes the next picture then */
+static void cluster_tick(void)
+{
+    pb_t r;
+    if (!cl_ack_due || aa_uptime() < cl_ack_last + aa_cluster_interval) return;
+    pb_init(&r); pb_u(&r, 1, cl_ack_sess); pb_u(&r, 2, 1); send_pb(CH_CLUSTER, AV_ACK, &r);
+    cl_ack_due = 0; cl_ack_last = aa_uptime();
+}
+
 static void pace_tick(void)
 {
     double t;
@@ -407,7 +426,7 @@ static void av(const aa_msg_t *m)
     pb_init(&r);
     switch (m->id) {
     case AV_SETUP_REQ:      /* sound: the phone may send 8 pieces ahead. With 1 it waited for our answer after each, and a prompt had holes (2026-12-23) */
-        pb_u(&r, 1, 2); pb_u(&r, 2, m->ch != CH_VIDEO ? 8 : O->unacked > 0 ? (unsigned)O->unacked : 1); pb_u(&r, 3, 0);
+        pb_u(&r, 1, 2); pb_u(&r, 2, m->ch == CH_CLUSTER && aa_cluster_interval > 0 ? 1 : m->ch != CH_VIDEO ? 8 : O->unacked > 0 ? (unsigned)O->unacked : 1); pb_u(&r, 3, 0);
         send_pb(m->ch, AV_SETUP_RESP, &r);
         aa_log("ch %d setup answered", m->ch);
         if (m->ch == CH_VIDEO) { focus(aa_hidden ? 2 : 1); aa_log("video focus: %s", aa_hidden ? "hidden, no pictures" : "projected"); }
@@ -446,13 +465,14 @@ static void av(const aa_msg_t *m)
             ++cl_frames; cl_bytes += (unsigned long)n;
             if (cl_frames == 1) cl_t0 = aa_uptime();
             if (cl_frames <= 3) aa_log("cluster: picture %lu, %u bytes", cl_frames, (unsigned)n);
-            if (cl_frames % 300 == 0) aa_log("cluster: %lu pictures, %.1f KB, %.1f a second", cl_frames, cl_bytes / 1024.0,
+            if (cl_frames % (aa_cluster_interval > 0 ? 40 : 300) == 0) aa_log("cluster: %lu pictures, %.1f KB, %.1f a second", cl_frames, cl_bytes / 1024.0,
                                              cl_frames / (aa_uptime() - cl_t0 > 1 ? aa_uptime() - cl_t0 : 1));
-            if (cl_saved < 3u * 1024 * 1024) {                /* the first 3 MB, for a check on the laptop */
+            if (cl_saved < aa_cluster_max) {                 /* the first 3 MB (laptop test: 100 MB), for a check on the laptop */
                 FILE *f = fopen(aa_cluster_save, "ab");
                 if (f) { fwrite(d, 1, n, f); fclose(f); cl_saved += (unsigned long)n; }
             }
         } else if (S->audio) S->audio(m->ch, d, n);
+        if (m->ch == CH_CLUSTER && aa_cluster_interval > 0) { cl_ack_due = 1; cl_ack_sess = sess_id[m->ch]; break; }   /* confirmed later: fewer pictures */
         pb_u(&r, 1, sess_id[m->ch]); pb_u(&r, 2, 1);
         send_pb(m->ch, AV_ACK, &r);
         break; }
@@ -676,6 +696,7 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char
     aa_msg_t m;
     int r, quit = 0;
     double last;
+    cl_ack_due = 0; cl_ack_last = 0;
     O = o; S = s; ended = 0; vmsgs = vbytes = 0; t0 = aa_uptime(); mic_on = 0; running = 0; drive_running = 0; nav_last[0] = 0; road_last[0] = 0; key_at = win_at = 0; win_max = 0; hold_key = hold_down = 0; pace_left = 0; pace_next = 0;
     memset(sess_id, 0, sizeof sess_id);
     /* 1. version */
@@ -696,7 +717,7 @@ int aa_session_run(const aa_opts_t *o, const aa_sinks_t *s, int (*poll_cmd)(char
     while (!ended) {
         char c[64];
         while (poll_cmd && poll_cmd(c, sizeof c)) { aa_path_stamp(c); if (command(c)) quit = 1; }
-        hold_tick(); pace_tick();
+        hold_tick(); pace_tick(); cluster_tick();
         pump_mic();
         r = aa_recv(&m, 20);
         if (r == 1) last = aa_uptime();

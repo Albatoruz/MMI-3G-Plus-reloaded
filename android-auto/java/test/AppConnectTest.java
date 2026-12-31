@@ -164,7 +164,8 @@ public class AppConnectTest {
             AppConnect.sourceSelected(21413, 1); Thread.sleep(400); ok("App-Connect row opens it", AppConnect.isOpen());
             ok("knob press is ours (Setup)", press(17) && AppConnect.released(key(17)) && !AppConnect.released(key(17)));
             ok("knob press switches the setting", press(17)); Thread.sleep(300);
-            ok("setting saved: autostart off", log(cfg).indexOf("autostart=0") >= 0);
+            ok("setting saved: Android Auto off (Setup's first row since the two tiles)", log(cfg).indexOf("aa=0") >= 0);
+            ok("pressed again: on", press(17)); Thread.sleep(300); ok("setting saved: Android Auto on", log(cfg).indexOf("aa=1") >= 0);
             ok("knob turn is ours", turn(0)); Thread.sleep(300);
             ok("volume is Audi's", !press(16) && AppConnect.isOpen());
             AppConnect.contextStart(3, 0); AppConnect.contextEnd(3, 0); Thread.sleep(300);

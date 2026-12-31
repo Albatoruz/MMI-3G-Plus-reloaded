@@ -74,6 +74,13 @@ Only want to know whether the changes would fit? Use `--check` instead of `--pro
 For help, describe the car, the software version and the last `RESULT:` line of `log.txt`. Read `report.txt` and `aa-log.txt` yourself before you
 share them: they can name your phone.
 
+## App connect and Apple CarPlay (v0.5.8, not yet tested in a car)
+With Apple CarPlay installed, App connect opens on two tiles: **Android Auto** (blue) and **Apple CarPlay** (green). The Android Auto
+tile opens its page and Setup (new first row: Android Auto On/Off). The CarPlay tile starts CarPlay; hold BACK for a second to end it.
+CarPlay is optional: put your own two Apple identity files (`certificate.p7b`, `identity.pk8`) into `carplay-card/carplay/mfi` on
+the install card, otherwise only Android Auto and App connect are installed. The undo card does not remove CarPlay: CarPlay has its own
+rescue card (`carplay-rescue-card` in the release).
+
 ## Wireless Android Auto
 New in v0.4, **off** until you switch it on. The MMI offers Android Auto over its own Bluetooth and hands the phone its Wi-Fi.
 1. App connect > Setup > "Wireless Android Auto": **On**. It takes effect at the **next MMI start**.

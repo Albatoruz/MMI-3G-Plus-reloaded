@@ -19,6 +19,7 @@ int main(int c, char **v)
     sum = c > 2; if (c > 2 && strcmp(v[2], "-")) o = fopen(v[2], "wb");
     if (c > 2 && !strcmp(v[2], "-")) sum = 0;
     loops = c > 3 ? atoi(v[3]) : 1;
+    if (c > 4 && !strcmp(v[4], "nodeblock")) h264bsd_skip_deblock = 1;   /* swdec FILE - LOOPS nodeblock */
 #ifdef PCSAMPLE
     pcs_start();
 #endif
@@ -33,7 +34,7 @@ int main(int c, char **v)
                 while ((pic = h264bsdNextOutputPicture(s, &id, &idr, &err))) {
                     u32 i; frames++; nerr += err;
                     if (sum) for (i = 0; i < w * h * 3 / 2; i++) { a += pic[i]; d += a; }
-                    if (o) fwrite(pic, 1, w * h * 3 / 2, o);
+                    if (o && (c <= 5 || frames == atoi(v[5]))) fwrite(pic, 1, w * h * 3 / 2, o);   /* arg 5: only picture N */
                 }
                 if (one > worst) worst = one;
                 one = 0;

@@ -59,7 +59,13 @@ static int frame_kb;                 /* the film's room per picture, raised to 1
 static int bigger;                   /* 1 = exit for a start with the bigger film */
 static int wireless;                 /* the start script starts the wireless part (car's Bluetooth + Wi-Fi) at the next MMI start (settings file) */
 static int wanted;                   /* App-Connect is open */
-static int page = -1;                 /* App-Connect page on the screen: 0 = connect a phone, 1 = Setup */
+static int page = -1;                 /* App-Connect page on the screen: 0 = Android Auto (connect a phone), 1 = its Setup, 2 = starting,
+                                         3 = the start page with the two tiles, 4 = Apple CarPlay's Setup, 5 = CarPlay is starting */
+/* Apple CarPlay beside Android Auto (2026-12-31, the user's design): App connect opens on two tiles when CarPlay is installed (the start
+   script passes --carplay). Choosing CarPlay ends aa-hu with code 20; the start script then runs CarPlay and starts aa-hu again.
+   aa=0 in the settings: Android Auto does not run at all (no USB, no wireless), only these pages. carplay=0: the CarPlay tile only opens
+   its Setup. */
+static int aa_on = 1, carplay_on = 1, carplay_inst, carplay_go, tile;
 static int row;                      /* its focused row */
 static double resume_until;          /* after a broken session: open again if the phone is back by then */
 static int covered;                  /* reversing camera on the screen */
@@ -320,8 +326,8 @@ static void settings_load(void)
 {
     char l[80]; FILE *f = settings ? fopen(settings, "r") : 0;
     if (!f) return;
-    while (fgets(l, sizeof l, f)) { sscanf(l, "autostart=%d", &autostart); sscanf(l, "wireless=%d", &wireless); sscanf(l, "frame_kb=%d", &frame_kb); }
-    wireless = !!wireless;
+    while (fgets(l, sizeof l, f)) { sscanf(l, "autostart=%d", &autostart); sscanf(l, "wireless=%d", &wireless); sscanf(l, "aa=%d", &aa_on); sscanf(l, "carplay=%d", &carplay_on); sscanf(l, "frame_kb=%d", &frame_kb); }
+    wireless = !!wireless; aa_on = !!aa_on; carplay_on = !!carplay_on;
     fclose(f);
 }
 static int settings_save(void)                  /* new file first: a power cut never leaves half a file */
@@ -330,7 +336,7 @@ static int settings_save(void)                  /* new file first: a power cut n
     if (!settings) return -1;
     snprintf(t, sizeof t, "%s.new", settings);
     if (!(f = fopen(t, "w"))) return -1;
-    ok = fprintf(f, "autostart=%d\nwireless=%d\n", autostart, wireless) > 0;
+    ok = fprintf(f, "autostart=%d\nwireless=%d\naa=%d\ncarplay=%d\n", autostart, wireless, aa_on, carplay_on) > 0;
     if (ok && frame_kb > 0) ok = fprintf(f, "frame_kb=%d\n", frame_kb) > 0;
     if (fclose(f)) ok = 0;
 #ifdef _WIN32
@@ -350,7 +356,7 @@ static void tell_state(int always)                    /* one line whenever somet
 {
     char b[120];
     int i;
-    snprintf(b, sizeof b, "status phone=%d open=%d autostart=%d page=%d row=%d cover=%d wireless=%d sound=%d\n", linked, on_screen(), autostart, page, row, covered, wireless, snd_wanted());
+    snprintf(b, sizeof b, "status phone=%d open=%d autostart=%d page=%d row=%d cover=%d wireless=%d sound=%d usb=%d aa=%d carplay=%d\n", linked, on_screen(), autostart, page, row, covered, wireless, snd_wanted(), linked && !aa_via_wifi, aa_on, carplay_inst ? carplay_on : -1);
     for (i = 0; i < CLIENTS; ++i) {
         if (!cl[i].used || (!always && !strcmp(b, cl[i].told))) continue;
         strcpy(cl[i].told, b); send(cl[i].s, b, (int)strlen(b), 0);
@@ -369,7 +375,11 @@ static void show_page(int p, int r)
 {
     page = p; row = r;
 #ifdef AA_SCREEN
-    if (screen && p >= 0 && fbs_page(p == 2 ? PG_START : p ? PG_SETUP + 4 * r + 2 * !!autostart + wireless : wireless ? PG_CONNECT_W : PG_CONNECT)) aa_log("page %d not shown", p);
+    if (screen && p >= 0) {
+        int k = p == 2 ? PG_START : p == 3 ? PG_TILES + 4 * r + 2 * aa_on + carplay_on : p == 4 ? PG_CPSET + 2 * r + carplay_on : p == 5 ? PG_CPSTART
+              : p == 1 ? (aa_on ? PG_SETUP + 4 * r + 2 * !!autostart + wireless : PG_SETUP_OFF + (r == 3)) : !aa_on ? PG_CONNECT_OFF : wireless ? PG_CONNECT_W : PG_CONNECT;
+        if (fbs_page(k)) aa_log("page %d not shown", p);
+    }
 #endif
 }
 static void window_over(int on)                 /* one of Audi's small windows is alone on Audi's layer / gone */
@@ -410,19 +420,43 @@ static void set_wireless(int on)
     wireless = !!on;
     aa_log("setting: wireless %d (from the next MMI start)%s", wireless, settings_save() ? ", NOT saved" : "");
 }
-/* the knob on a page */
+static void set_aa(int on)
+{
+    aa_on = !!on;
+    aa_log("setting: Android Auto %s (USB from the next wait, wireless from the next MMI start)%s", aa_on ? "on" : "off", settings_save() ? ", NOT saved" : "");
+}
+static void set_carplay(int on)
+{
+    carplay_on = !!on;
+    aa_log("setting: Apple CarPlay %s%s", carplay_on ? "on" : "off", settings_save() ? ", NOT saved" : "");
+}
+static void first_page(void) { show_page(carplay_inst ? 3 : 0, carplay_inst ? tile : 0); }
+/* the knob on a page. Android Auto's Setup rows: 0 Android Auto, 1 open when connected, 2 wireless, 3 Back (with Android Auto off only 0 and 3) */
 static void page_key(const char *c)
 {
     int ok = !strcmp(c, "ok"), back = !strcmp(c, "back");
     int fwd = !strcmp(c, "right") || !strcmp(c, "down"), rev = !strcmp(c, "left") || !strcmp(c, "up");
-    if (page == 0) {
+    if (page == 3) {                                       /* the two tiles */
+        if (back) open_view(0);
+        else if (fwd || rev) { tile = fwd; show_page(3, tile); }
+        else if (ok && row == 0) show_page(0, 0);
+        else if (ok && carplay_on) { show_page(5, 0); carplay_go = 1; quit_seen = 1; aa_log("Apple CarPlay chosen: Android Auto ends, CarPlay starts (code 20)"); }
+        else if (ok) show_page(4, 0);
+    } else if (page == 4) {                                /* CarPlay's Setup: 0 CarPlay, 1 Back */
+        if (back || (ok && row == 1)) show_page(3, 1);
+        else if (ok) { set_carplay(!carplay_on); show_page(4, 0); }
+        else if (fwd || rev) show_page(4, fwd);
+    } else if (page == 0) {
         if (ok) show_page(1, 0);
-        else if (back) open_view(0);
-    } else if (back || (ok && row == 2)) show_page(0, 0);
-    else if (ok && row == 0) { set_auto(!autostart); show_page(1, 0); }
-    else if (ok && row == 1) { set_wireless(!wireless); show_page(1, 1); }
-    else if (fwd && row < 2) show_page(1, row + 1);
-    else if (rev && row > 0) show_page(1, row - 1);
+        else if (back) { if (carplay_inst) show_page(3, 0); else open_view(0); }
+    } else if (page == 1) {
+        if (back || (ok && row == 3)) show_page(0, 0);
+        else if (ok && row == 0) { set_aa(!aa_on); show_page(1, 0); }
+        else if (ok && row == 1) { set_auto(!autostart); show_page(1, 1); }
+        else if (ok && row == 2) { set_wireless(!wireless); show_page(1, 2); }
+        else if (fwd && row < 3) show_page(1, aa_on ? row + 1 : 3);
+        else if (rev && row > 0) show_page(1, aa_on ? row - 1 : 0);
+    }
 }
 /* 1 = done here, 0 = for the session (out may have been replaced) */
 static int own_command(char *out, size_t n)
@@ -433,11 +467,11 @@ static int own_command(char *out, size_t n)
             if (chip && linked) { if (page == 2) fbs_show(); else chip_again(); }
             else if (screen && linked && fbs_ready()) fbs_show();
 #endif
-            if (!linked) show_page(page < 0 ? 0 : page, row);
+            if (!linked) { if (page < 0) first_page(); else show_page(page, row); }
             return 1;
         }
         open_view(1);
-        if (!linked) { show_page(0, 0); return 1; }
+        if (!linked) { first_page(); return 1; }
 #ifdef AA_SCREEN
         if (chip) { if (!chip_quick()) show_page(2, 0); }
         else if (screen && fbs_ready()) fbs_show();       /* the last picture at once, the phone's new one follows */
@@ -470,6 +504,7 @@ static int own_command(char *out, size_t n)
     }
     if (!strcmp(out, "sound on") || !strcmp(out, "sound off")) { snd_grant(out[7] == 'n'); return 1; }
     if (!strcmp(out, "night 1") || !strcmp(out, "night 0")) { aa_night(out[6] == '1'); return 1; }
+    if (!strncmp(out, "clrate ", 7)) { aa_cluster_rate(atof(out + 7)); return 1; }     /* laptop test of the cluster map's rate */
     /* driving at once; parked only after 3 s below Audi's speed (around that speed it went on and off every second, car 2026-12-25) */
     if (!strncmp(out, "note ", 5)) { aa_log("App connect: %.100s", out + 5); return 1; }      /* a line for our log, e.g. the touchpad mode */
     if (!strcmp(out, "drive 1")) { park_at = 0; aa_driving(1); return 1; }
@@ -650,6 +685,7 @@ static void usage(void)
         "  --screen       (MMI) draw the picture ourselves on the whole screen (800x480, no margins)\n"
         "  --settings F   settings file of the App-Connect menu (autostart=0/1, wireless=0/1); without it: autostart, nothing saved\n"
         "  --pages F      (MMI) App-Connect and Setup pages (pages.bin)\n"
+        "  --carplay      Apple CarPlay is installed: App connect shows the two tiles; choosing CarPlay ends with code 20\n"
         "  --resume       open again if the phone is back within a minute (after a broken session)\n"
         "  --wifi ADDR    over Wi-Fi instead of USB: the phone's head unit server; 192.168.1.* looks for it\n"
         "  --wifi-too listen:PORT  USB as usual, and a phone may also call over Wi-Fi (the wireless start)\n"
@@ -684,6 +720,15 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--capture") && i + 1 < argc) snprintf(capdir, sizeof capdir, "%s", argv[++i]);
         else if (!strcmp(argv[i], "--video") && i + 1 < argc) { if (!strcmp(argv[++i], "-")) vstdout = 1; }
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc) o.seconds = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--cluster-video") && i + 1 < argc) {   /* laptop test: the cluster's map video on, saved in DIR */
+            static char cf[300], cs[300]; FILE *f;
+            snprintf(cf, sizeof cf, "%s/aa-cluster-video", argv[++i]); snprintf(cs, sizeof cs, "%s/cluster.h264", argv[i]);
+            if ((f = fopen(cf, "w")) != 0) fclose(f);
+            aa_cluster_file = cf; aa_cluster_save = cs; aa_cluster_max = 100ul * 1024 * 1024;
+        }
+        else if (!strcmp(argv[i], "--cluster-rate") && i + 1 < argc) {   /* laptop test: the cluster map at most N pictures a second */
+            double r = atof(argv[++i]); aa_cluster_interval = r > 0 ? 1.0 / r : 0;
+        }
         else if (!strcmp(argv[i], "--loop")) loop = 1;
         else if (!strcmp(argv[i], "--dpi") && i + 1 < argc) { o.dpi = atoi(argv[++i]); if (o.dpi < 100 || o.dpi > 320) o.dpi = 140; }
         else if (!strcmp(argv[i], "--720p")) { o.res = 2; o.margin_w = 1280 - 704; o.margin_h = 720 - 422; }   /* same visible picture, more data for it */
@@ -713,6 +758,7 @@ int main(int argc, char **argv)
 #endif
         else if (!strcmp(argv[i], "--resume")) resume_until = 60;
         else if (!strcmp(argv[i], "--no-usb")) no_usb = 1;
+        else if (!strcmp(argv[i], "--carplay")) carplay_inst = 1;      /* Apple CarPlay is installed: App connect opens on the two tiles */
         else if (!strcmp(argv[i], "--wifi") && i + 1 < argc) { wifi = argv[++i]; aa_ping = 1; }
         else if (!strcmp(argv[i], "--wifi-too") && i + 1 < argc) aa_wifi_too = argv[++i];
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) {
@@ -792,7 +838,7 @@ int main(int argc, char **argv)
         if (n != told) aa_log("=== session %d: waiting for the phone ===", told = n);
         aa_via_wifi = 0;
         if (wifi) r = aa_wifi_open(&t, wifi, 5277, 60);
-        else if (no_usb) r = aa_wifi_too ? aa_wifi_open(&t, aa_wifi_too, 5277, 60) : (aa_nap(60), -3);
+        else if (no_usb || !aa_on) r = aa_wifi_too && aa_on ? aa_wifi_open(&t, aa_wifi_too, 5277, 60) : (aa_nap(aa_on ? 60 : 2), -3);     /* Android Auto off: only the pages */
         else { r = aa_usb_open(&t, 60); if (r == -1 && aa_wifi_too && !quit_waiting()) r = aa_wifi_open(&t, aa_wifi_too, 5277, 2); }
         aa_ping = wifi || aa_via_wifi;      /* the Wi-Fi sign of life only where it came over Wi-Fi */
         if (!r && aa_via_wifi) wifi_flag(1);      /* aa-bt gives this phone no new start while it runs */
@@ -874,5 +920,6 @@ int main(int argc, char **argv)
     aa_wifi_ready_mark(0);
     aa_log("aa-hu exit after %d session(s)", n);
     if (logf) fclose(logf);
+    if (carplay_go) { aa_log("ending for Apple CarPlay (code 20)"); return 20; }
     return was_open || bigger ? 10 : 0;     /* 10: start again with --resume */
 }

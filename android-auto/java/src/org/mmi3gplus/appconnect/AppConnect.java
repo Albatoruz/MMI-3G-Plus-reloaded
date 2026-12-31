@@ -76,6 +76,9 @@ public final class AppConnect implements Runnable {
         }
     }
     static final long BACK_HOLD_MS = 1000;         // for the log: what closed Android Auto
+    /** Apple CarPlay answers on our port while it runs; its status line ends with " app=carplay". A held BACK then ends CarPlay ("quit",
+     *  after close(): view() empties the queue) and App connect's tiles come back. A short BACK stays CarPlay's own back key. */
+    private static volatile boolean carplayFront;
     private static boolean pttHeld;                // the voice button was held: it is Audi's voice control
     private static boolean pttReplay;              // the press we hand to Audi is on its way: let it through
     private static int pttTerminal;
@@ -460,6 +463,11 @@ public final class AppConnect implements Runnable {
                 if (open && held >= BACK_HOLD_MS && held < 60000) {
                     closeWhy = "BACK held";
                     close();                       // the way out by BACK: held for a second
+                    if (carplayFront) {            // CarPlay in front: held BACK ends it (only with its marker: "quit" ends aa-hu too)
+                        evAt = 0;                  // a plain "quit", without the key times
+                        send("quit");
+                        spy("BACK held in Apple CarPlay: quit");
+                    }
                 }
                 return true;
             }
@@ -909,6 +917,7 @@ public final class AppConnect implements Runnable {
                 continue;
             }
             if (line.startsWith("status ")) {
+                carplayFront = line.indexOf(" app=carplay") > 0;
                 if (line.indexOf(" phone=0") > 0) {
                     Cluster.end();
                 }

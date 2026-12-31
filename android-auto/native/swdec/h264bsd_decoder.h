@@ -92,5 +92,6 @@ void h264bsdConvertToRGBA(u32 width, u32 height, u8* data, u32 *pOutput);
 void h264bsdConvertToBGRA(u32 width, u32 height, u8* data, u32 *pOutput);
 void h264bsdConvertToYCbCrA(u32 width, u32 height, u8* data, u32 *pOutput);
 
+extern int h264bsd_skip_deblock;
 #endif /* #ifdef H264SWDEC_DECODER_H */
 

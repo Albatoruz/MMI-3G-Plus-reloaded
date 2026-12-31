@@ -131,7 +131,14 @@ static void slog_lines(void)
    starts) worked at every start. In another the first start found one BTHS entry, removed it, and the switch-on was still refused
    for that whole start; the next starts had no entry and worked. So an entry at power-on blocks the switch-on, and removing it
    helps from the next start on. */
-static int hist_next;   /* the lab_step to go on with after the history: 2 the first switch-on, 5 a later try */
+static int hist_next;   /* the lab_step to go on with after the history: 2 the first switch-on, 5 a later try, 0 only the clean-up */
+/* TEST8 (2026-12-30): a cold start failed again (a tester's A6 C7, as a tester's first start) with one BTHS entry in the history at
+   power-on; the start before had ended with the car switched off while our Bluetooth link to the phone was open. So in cars where
+   BTHS was off at the start (the early run or the normal run switched it on; marker file in memory), the history is read after
+   each join and every minute while running, and BTHS entries are removed at once, so none is left when the car is switched off. */
+static int was_off; static time_t clean_at; static int clean_seen = -1;
+static const char *wasoff_path(void) { const char *f = getenv("AABT_WASOFF_FILE"); return f ? f : "/fs/tmpfs/aa/aa-bt-was-off"; }
+static void mark_was_off(void) { FILE *g; was_off = 1; if (!clean_at) clean_at = time(0) + 60; if ((g = fopen(wasoff_path(), "w"))) { fputs("1\n", g); fclose(g); } }
 static void start_hist(int next) { hist_next = next; say("reading the car's connection history first", ""); call("BSS_GAP_ConnectionHistoryGet"); }
 static void enable_now(void) { pre_deadline = time(0) + 10; lab_step = hist_next; call("BSS_GAP_EnabledServicesSet enable_list={ BSS_GAP_TRUE } service_list={ 'BTHS' }"); }
 static void on_history(const char *m, int ok)
@@ -140,6 +147,12 @@ static void on_history(const char *m, int ok)
     if (ok) {
         for (p = strstr(m, "address_list={"); p && na < 40 && (p = strchr(p, '\'')); ) { const char *q = strchr(p + 1, '\''); if (!q || q > strstr(m, "service_list={")) break; snprintf(adr[na++], 24, "%.*s", (int)(q - p - 1), p + 1); p = q + 1; }
         for (p = strstr(m, "service_list={"); p && ns < 40 && (p = strchr(p, '\'')); ) { const char *q = strchr(p + 1, '\''); if (!q || (strchr(p, '}') && q > strchr(p, '}'))) break; snprintf(svcn[ns++], 24, "%.*s", (int)(q - p - 1), p + 1); p = q + 1; }
+    }
+    if (hist_next == 0) {                          /* the clean-up while running: quiet unless something changes */
+        int n = ok ? (na < ns ? na : ns) : -1;
+        for (i = 0; i < na && i < ns; i++) if (!strcmp(svcn[i], "BTHS")) { char q[120]; sprintf(q, "BSS_GAP_ConnectionHistoryEntryRemove address='%s' service='BTHS'", adr[i]); call(q); gone++; }
+        if (gone || n != clean_seen) { sprintf(t, "TEST8 history check: %d entries, %d BTHS entries removed", n, gone); say(t, ""); }
+        clean_seen = n - gone; return;
     }
     sprintf(t, "connection history: %d entries", ok ? (na < ns ? na : ns) : -1); say(t, "");
     for (i = 0; i < na && i < ns; i++) {
@@ -307,7 +320,7 @@ static void from_phone(void)
         say("from phone: message ", s);
         if (t == 2) { k = put_txt(o, 1, wifi[0]); k += put_txt(o + k, 2, wifi[1]); k += put_txt(o + k, 3, wifi[2]); memcpy(o + k, "\x20\x08\x28\x00", 4); send_msg(3, o, k + 4); }
         else if (t == 8) send_msg(9, in + 4, n > 500 ? 500 : n);
-        else if (t == 6 && (n == 0 || (n == 2 && in[4] == 8 && !in[5]))) { say("RESULT: the phone JOINED the Wi-Fi", ""); t_joined = time(0); }
+        else if (t == 6 && (n == 0 || (n == 2 && in[4] == 8 && !in[5]))) { say("RESULT: the phone JOINED the Wi-Fi", ""); t_joined = time(0); if (was_off) clean_at = time(0) + 5; }
         else if (t == 6) say("RESULT: the phone could NOT join the Wi-Fi", "");
         in_n -= n + 4; memmove(in, in + n + 4, in_n);
     }
@@ -378,6 +391,7 @@ static void housekeeping(void)
         else if (lab_step && lab_step < 4 && pre_deadline && t >= pre_deadline) { pre_deadline = t + 10; lab_step = 1; call("BSS_GAP_SupportedServicesGet"); }
         return;
     }
+    if (was_off && clean_at && t >= clean_at && lab_step == 4) { clean_at = t + 60; hist_next = 0; call("BSS_GAP_ConnectionHistoryGet"); return; }
     if (enable_again && t >= enable_again && lab_step == 4 && svc_state == 0) {
         enable_again = 0; enable_tries++; lab_step = 6; pre_deadline = t + 10; start_hist(5); return;
     }
@@ -441,6 +455,10 @@ static void message(char *m)
                    Its name has AUDI_BTHS (green menu): that knock is left to Audi. The name itself is never written to the log. */
                 char nm[80]; field(m, "name", nm, sizeof nm);
                 if (strstr(nm, "AUDI_BTHS") || strstr(nm, "Audi_BTHS") || strstr(nm, "BTHS")) { say("an Audi handset asks: left to Audi (RESULT: handset not touched)", ""); return; }
+            }
+            {   /* Apple CarPlay runs (the start script's file carplay-running): Android Auto is closed meanwhile, the knock is left alone */
+                const char *cf = getenv("AABT_CARPLAY_FLAG"); struct stat cs;
+                if (!stat(cf ? cf : "/fs/tmpfs/aa/carplay-running", &cs)) { say("Apple CarPlay runs: the knock is left alone (Android Auto is closed meanwhile)", ""); return; }
             }
             if (sppcrd_only()) say("RESULT (test): the phone knocked without BTHS open, as ", e);
             { static int once; if (!once++) log_channels("at the first knock"); }
@@ -547,7 +565,7 @@ static void message(char *m)
     else if (strstr(m, "ConnectionHistoryEntryRemove")) { say(ok ? "history entry removed" : "the history entry could not be removed: ", ok ? "" : e); return; }
     else if (strstr(m, "EnabledServicesSet") && lab_step == 5) {     /* a later try of the normal run */
         masked("switching BTHS on again: ", m); lab_step = 4;
-        if (ok) { say("RESULT: BTHS SWITCHED ON (later try): offering Android Auto again", ""); svc_state = 1; enable_again = 0;
+        if (ok) { say("RESULT: BTHS SWITCHED ON (later try): offering Android Auto again", ""); svc_state = 1; enable_again = 0; mark_was_off();
                   if (handle > 0) { char q[60]; reoffer = 1; sprintf(q, "BSS_SPPCRD_Close handle=%d", handle); call(q); } else offer("offering Android Auto now"); }
         else { say("the car refused again: ", e); slog_lines(); if (enable_tries < 30) enable_again = time(0) + retry_s(20); else say("RESULT: BTHS could not be switched on in 10 minutes", ""); }
         return;
@@ -557,8 +575,9 @@ static void message(char *m)
         if (pre_kind == 1) say(ok ? "RESULT: LAB change accepted" : "RESULT: LAB change refused: ", ok ? "" : e);
         else say(ok ? "RESULT: BTHS SWITCHED ON" : "RESULT: the car refused to switch BTHS on: ", ok ? "" : e);
         if (pre_kind == 2 && !ok) slog_lines();
+        if (pre_kind == 2 && ok && !early) mark_was_off();
         if (early) {
-            if (ok) { svc_state = 1; say("RESULT: early done", ""); stop = 1; return; }
+            if (ok) { svc_state = 1; mark_was_off(); say("RESULT: early done", ""); stop = 1; return; }
             lab_step = 1; enable_again = time(0) + retry_s(10); return;          /* the list is asked again in 10 s */
         }
         if (pre_kind == 2 && !ok && enable_tries < 30) enable_again = time(0) + retry_s(20);
@@ -637,6 +656,8 @@ int main(int c, char **v)
     if (c > 2 && !strcmp(v[2], "undo")) return undo();
     own = c > 3 && !strcmp(v[3], "own");
     early = c > 3 && !strcmp(v[3], "early");
+    if (!early) { struct stat st; if (!stat(wasoff_path(), &st)) { was_off = 1; clean_at = time(0) + 30;
+        say("TEST8: BTHS was off at this start (the early run switched it on): the car's history is checked while running", ""); } }
     if (own) { if (!own_wifi("/dev/scp_nws", 0)) { say("the MMI did not give its Wi-Fi details: nothing changed", ""); return 1; } say("Wi-Fi details taken from the MMI itself", ""); }
     else if (c > 2 && !strcmp(v[2], "nwstest")) { int r = own_wifi(v[3], v[4]); unsigned h = 0; for (i = 0; wifi[1][i]; i++) h = h * 31 + (unsigned char)wifi[1][i];
         printf("nwstest %s ssid %s key length %d hash %08x ap %s\n", r ? "ok" : "FAILED", wifi[0], (int)strlen(wifi[1]), h, wifi[2]); return !r; }

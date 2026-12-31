@@ -3,6 +3,16 @@
 SDPATH="${1:-$SDPATH}"
 [ -n "$SDPATH" ] && [ "$SDPATH" != "/" ] && [ -d "$SDPATH" ] || exit 1
 . "${SDPATH}/common.sh"
+# Apple CarPlay on the same card (folder carplay-card = CarPlay's own install card, with your own Apple files in carplay-card/carplay/mfi):
+# after Android Auto and App connect, CarPlay's own install runs; it changes only its own folder. Without the folder: nothing happens.
+carplay_part() {
+    [ -f "${SDPATH}/carplay-card/run.sh" ] || return 0
+    echo "== Apple CarPlay's own install (carplay-card)"
+    ${MP_SH:-/bin/ksh} "${SDPATH}/carplay-card/run.sh" "${SDPATH}/carplay-card" < /dev/null
+    _r=$?; echo "Apple CarPlay install: $([ $_r = 0 ] && echo done || echo "NOT done ($_r), see carplay-card/log.txt")"
+    CP_NOTE=" (Apple CarPlay: $([ $_r = 0 ] && echo installed || echo 'NOT installed, see carplay-card/log.txt'))"
+}
+CP_NOTE=
 PAY="${SDPATH}/files"
 start_log
 echo "==== App connect install card"
@@ -71,11 +81,11 @@ current() {
     cert_there
 }
 if current; then
-    [ -f "${STATE}/disabled" ] || result already 0 "ALREADY INSTALLED, nothing changed"
+    [ -f "${STATE}/disabled" ] || { carplay_part; result already 0 "ALREADY INSTALLED, nothing changed${CP_NOTE}"; }
     if [ -f "${TMP_DIR}/aa.retry" ]; then
         rm -f "${TMP_DIR:?}/aa.retry" "${STATE:?}/fails" "${STATE:?}/short" "${STATE:?}/late" "${STATE:?}/marker" "${STATE:?}/boot.ok" "${STATE:?}/disabled"
         [ -f "${STATE}/disabled" ] && result failed 1 "COULD NOT SWITCH ON"
-        result ok 0 "SWITCHED ON AGAIN: restart the MMI"
+        carplay_part; result ok 0 "SWITCHED ON AGAIN: restart the MMI${CP_NOTE}"
     fi
     echo 1 > "${TMP_DIR}/aa.retry"
     result off 0 "INSTALLED BUT SWITCHED OFF. To switch it on, take the card out and insert it once more"
@@ -138,4 +148,4 @@ echo 1 > "${MP_ROOT}/enabled"
 [ -f "${MP_ROOT}/enabled" ] || broken "switching on"
 rm -f "${STATE:?}/fails" "${STATE:?}/short" "${STATE:?}/late" "${STATE:?}/marker" "${STATE:?}/boot.ok" "${STATE:?}/disabled" "${TMP_DIR:?}/aa.retry"
 [ -f "${STATE}/disabled" ] && result stopped 1 "NOT INSTALLED: switching on"
-result ok 0 "INSTALLED: restart the MMI"
+carplay_part; result ok 0 "INSTALLED: restart the MMI${CP_NOTE}"

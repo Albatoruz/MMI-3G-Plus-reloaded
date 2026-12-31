@@ -50,7 +50,7 @@ def run(mode, creds="TestNet\nsecret12\n00:11:22:33:44:55\n", secs="4", change=N
                 if knock_after_list: knock_after_list.clear(); request()
                 continue
             if f_ == "BSS_GAP_ConnectionHistoryGet":
-                h = [(ADDR, "HFPGW")] + ([(ADDR, "BTHS")] if mode == "hist" and not hist_clean else [])
+                h = [(ADDR, "HFPGW")] + ([(ADDR, "BTHS")] if mode in ("hist", "histlater") and not hist_clean else [])
                 ans("RESP AABT:%s %s address_list={ %s } service_list={ %s } error=BSS_GAP_ERROR_NONE" % (i, f_, ", ".join("'%s'" % a for a, _ in h), ", ".join("'%s'" % v for _, v in h)))
                 continue
             if f_ == "BSS_GAP_ConnectionHistoryEntryRemove":
@@ -229,9 +229,22 @@ check("TEST7 early run: a BTHS entry left in the history is removed first (only 
 e, o, c, g, du, end, st, s = run("hist", secs="6", wait=5)
 check("TEST7 normal run: history cleaned, BTHS on before the offer, the phone joins",
       "BTHS entries removed" in o and "BTHS SWITCHED ON" in o and "JOINED" in o and end == st, o[-700:])
+os.environ["AABT_WASOFF_FILE"] = os.path.join(d, "wasoff"); open(os.environ["AABT_WASOFF_FILE"], "w").write("1\n")
+e, o, c, g, du, end, st, s = run("histlater", secs="13", wait=12)
+check("TEST8 BTHS was off at this start (marker): after the join the history is read and a BTHS entry removed, the phone stays joined",
+      "TEST8: BTHS was off" in o and "TEST8 history check" in o and any("ConnectionHistoryEntryRemove" in x and "service='BTHS'" in x for x in c)
+      and not any("ConnectionHistoryEntryRemove" in x and "HFPGW" in x for x in c) and "JOINED" in o and end == st and ADDR not in o, o[-900:])
+os.remove(os.environ["AABT_WASOFF_FILE"])
+e, o, c, g, du, end, st, s = run("histlater", secs="13", wait=12)
+check("TEST8 no marker (BTHS was on by itself, e.g. a car with an Audi handset): the history is never read", not any("ConnectionHistory" in x for x in c) and "JOINED" in o, o[-400:])
+del os.environ["AABT_WASOFF_FILE"]
 e, o, c, g, du, end, st, s = run("plain")
 check("TEST7 BTHS already on (the user's car): the history is not read or touched", not any("ConnectionHistory" in x for x in c) and "JOINED" in o, o[-300:])
 del os.environ["AABT_RETRY"]
+os.environ["AABT_CARPLAY_FLAG"] = os.path.join(d, "carplay-running"); open(os.environ["AABT_CARPLAY_FLAG"], "w").write("1\n")
+e, o, c, g, du, end, st, s = run("plain")
+check("Apple CarPlay runs: the phone's knock is left alone (no accept, no Wi-Fi details)", "Apple CarPlay runs" in o and not any("BSS_BTHS_Connect" in x for x in c) and "JOINED" not in o and end == st, o[-400:])
+os.remove(os.environ["AABT_CARPLAY_FLAG"]); del os.environ["AABT_CARPLAY_FLAG"]
 e, o, c, g, du, end, st, s = run("full"); check("no free place: says so, bytes back", "does not open" in o and end == st)
 e, o, c, g, du, end, st, s = run("plain", creds="\n\n\n"); check("no Wi-Fi details: nothing changed", e == 1 and end == st and not c)
 for w in (A + 5, R + 20, 0x11b670, PREC, PREJ, PREJ2, ROOM + 50, ROOM + 150):

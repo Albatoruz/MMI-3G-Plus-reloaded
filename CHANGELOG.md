@@ -4,6 +4,20 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## 2026-12-31, v0.5.8 Beta: App connect with Android Auto and Apple CarPlay (NOT yet tested in a car)
+**New** (all of it tested on a PC only so far; the first car test follows, results will be added here)
+- App connect opens on two tiles when Apple CarPlay is installed: Android Auto (blue) and Apple CarPlay (green), each side in its own
+  colour, with our own icons. Without CarPlay installed it opens as before, in the new blue look (PC)
+- Android Auto's Setup has a new first row "Android Auto On/Off": off, Android Auto does not run at all (no USB, no wireless), only App
+  connect's pages, so CarPlay has the MMI to itself (PC)
+- The CarPlay tile starts CarPlay: Android Auto closes meanwhile and comes back when CarPlay ends. Holding BACK for a second ends
+  CarPlay and brings the tiles back. CarPlay has its own On/Off in its Setup. While CarPlay runs, wireless Android Auto is not offered (PC)
+- **Apple CarPlay (experimental)** is on the install card as an optional part: it installs only with your own two Apple identity files
+  in `carplay-card/carplay/mfi` (none are included), and only on `K0942_4`. Its source is on the `carplay` branch. No sound of its own,
+  no Siri or calls yet; music goes over Bluetooth (PC; earlier CarPlay test builds worked parked in one car)
+- Wireless: in cars without Audi's handset, old Bluetooth entries are removed while Android Auto runs, so the next cold start is not
+  blocked (PC)
+
 ## 2026-12-30, v0.5.7 Beta: wireless Android Auto in more cars
 **Fixed**
 - Wireless Android Auto in cars **without Audi's Bluetooth handset** (most A4 and A6): their Bluetooth has the service that the

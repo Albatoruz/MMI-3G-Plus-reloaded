@@ -69,6 +69,9 @@ extern int aa_key_mark;                 /* the key path log: the next video mess
 void aa_path_film(int r, double in_ms, double rd_ms);
 void aa_path_stamp(char *line);          /* takes App connect's key path stamps off a line (and keeps them for the log) */
 extern const char *aa_cluster_file;     /* the switch file for the cluster's map video (default /mnt/efs-persist/mmi3gplus/aa-cluster-video) */
+extern unsigned long aa_cluster_max;
+extern double aa_cluster_interval;
+void aa_cluster_rate(double r);        /* laptop test: change it during a session */  /* > 0: at most one cluster picture per this many seconds */  /* how many bytes of it are kept */
 extern const char *aa_cluster_save;     /* where its first frames are kept for a check on the laptop */
 enum { F_FIRST = 1, F_LAST = 2, F_COMPLETE = 3, F_CONTROL = 4, F_ENC = 8 };
 
