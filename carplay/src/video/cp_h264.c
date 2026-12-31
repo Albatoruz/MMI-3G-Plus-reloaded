@@ -12,6 +12,7 @@ void cp_h264_look(struct cp_h264_kind *k, const unsigned char *b, int n)
 {
     int i, p;
     for (i = 0; i + 4 < n; i++) {
+        if (b[i + 2] > 1) { i += 2; continue; }
         if (b[i] || b[i + 1] || b[i + 2] != 1) continue;
         if ((b[i + 3] & 31) == 7 && i + 6 < n) { k->profile = b[i + 4]; k->level = b[i + 6]; }
         if ((b[i + 3] & 31) == 8) {            /* PPS: its number, the SPS number, then the CABAC flag */

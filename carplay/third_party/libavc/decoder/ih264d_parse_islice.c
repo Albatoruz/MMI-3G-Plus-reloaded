@@ -684,7 +684,7 @@ WORD32 ih264d_parse_imb_cabac(dec_struct_t * ps_dec,
                     p_bin_ctxt = (ps_dec->p_cbf_t[LUMA_DC_CTXCAT]) + u4_ctx_inc;
 
                     u1_dc_block_flag =
-                                    ih264d_read_coeff4x4_cabac(ps_bitstrm,
+                                    CP_READ_4x4(ps_bitstrm,      /* CarPlay project change: our reader */
                                                     LUMA_DC_CTXCAT,
                                                     ps_dec->p_significant_coeff_flag_t[LUMA_DC_CTXCAT],
                                                     ps_dec, p_bin_ctxt);

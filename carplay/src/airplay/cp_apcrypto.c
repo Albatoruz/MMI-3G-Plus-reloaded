@@ -6,6 +6,7 @@
 #include "mbedtls/bignum.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/chachapoly.h"
+#include "mbedtls/poly1305.h"
 #define T(x) do { if ((r = (x)) != 0) goto out; } while (0)
 
 int ap_random(uint8_t *o, size_t n) { return cp_rng(0, o, n) ? -1 : 0; }
@@ -31,6 +32,40 @@ int ap_seal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, 
     mbedtls_chachapoly_context c; uint8_t tag[16]; int r; mbedtls_chachapoly_init(&c);
     r = mbedtls_chachapoly_setkey(&c, key) || mbedtls_chachapoly_encrypt_and_tag(&c, n, nonce, aad, al, in, out, tag);
     mbedtls_chachapoly_free(&c); if (!r) memcpy(out + n, tag, 16); return r ? -1 : 0;
+}
+/* ChaCha20 (RFC 8439, 2.3) with all sixteen numbers in variables: mbed TLS goes through memory for every step, and the pictures are half a
+ * megabyte a second on a processor that is full. n is the first block's number. */
+#define ROT(v, k) ((v) << (k) | (v) >> (32 - (k)))
+#define QR(a, b, c, d) a += b; d ^= a; d = ROT(d, 16); c += d; b ^= c; b = ROT(b, 12); a += b; d ^= a; d = ROT(d, 8); c += d; b ^= c; b = ROT(b, 7);
+static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[3] << 24 | (uint32_t)p[2] << 16 | (uint32_t)p[1] << 8 | p[0]; }
+static void chacha(const uint8_t key[32], const uint8_t nonce[12], uint32_t n, const uint8_t *in, size_t len, uint8_t *out)
+{
+    uint32_t s[16], k[16]; int i; s[0] = 0x61707865; s[1] = 0x3320646e; s[2] = 0x79622d32; s[3] = 0x6b206574;
+    for (i = 0; i < 8; i++) s[4 + i] = rd32(key + 4 * i);
+    s[12] = n; for (i = 0; i < 3; i++) s[13 + i] = rd32(nonce + 4 * i);
+    for (; len; s[12]++) {
+        uint32_t a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7], j = s[8], l = s[9], m = s[10], o = s[11], p = s[12], q = s[13], r = s[14], t = s[15];
+        size_t w = len < 64 ? len : 64, x;
+        for (i = 0; i < 10; i++) { QR(a, e, j, p) QR(b, f, l, q) QR(c, g, m, r) QR(d, h, o, t) QR(a, f, m, t) QR(b, g, o, p) QR(c, h, j, q) QR(d, e, l, r) }
+        k[0] = a + s[0]; k[1] = b + s[1]; k[2] = c + s[2]; k[3] = d + s[3]; k[4] = e + s[4]; k[5] = f + s[5]; k[6] = g + s[6]; k[7] = h + s[7];
+        k[8] = j + s[8]; k[9] = l + s[9]; k[10] = m + s[10]; k[11] = o + s[11]; k[12] = p + s[12]; k[13] = q + s[13]; k[14] = r + s[14]; k[15] = t + s[15];
+        if (w == 64 && !(((size_t)in | (size_t)out) & 3) && *(const uint8_t *)&(const uint32_t){ 1 }) { const uint32_t *I = (const uint32_t *)(const void *)in; uint32_t *O = (uint32_t *)(void *)out; for (i = 0; i < 16; i++) O[i] = I[i] ^ k[i]; }
+        else for (x = 0; x < w; x++) out[x] = (uint8_t)(in[x] ^ k[x >> 2] >> (8 * (x & 3)));
+        in += w; out += w; len -= w;
+    }
+}
+int ap_open_big(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t al, const uint8_t *in, size_t n, uint8_t *out)
+{
+    static const uint8_t zero[64]; uint8_t pk[64], tag[16], len[16], bad = 0; mbedtls_poly1305_context c; int r, i;
+    if (n < 16) return -1; n -= 16;
+    chacha(key, nonce, 0, zero, 64, pk); memset(len, 0, 16);
+    for (i = 0; i < 4; i++) { len[i] = (uint8_t)(al >> (8 * i)); len[8 + i] = (uint8_t)(n >> (8 * i)); }
+    mbedtls_poly1305_init(&c); r = mbedtls_poly1305_starts(&c, pk) || mbedtls_poly1305_update(&c, aad, al) || mbedtls_poly1305_update(&c, zero, (16 - al % 16) % 16)
+        || mbedtls_poly1305_update(&c, in, n) || mbedtls_poly1305_update(&c, zero, (16 - n % 16) % 16) || mbedtls_poly1305_update(&c, len, 16) || mbedtls_poly1305_finish(&c, tag);
+    mbedtls_poly1305_free(&c); if (r) return -1;
+    for (i = 0; i < 16; i++) bad |= (uint8_t)(tag[i] ^ in[n + i]);
+    if (bad) return -1;
+    chacha(key, nonce, 1, in, n, out); return 0;
 }
 int ap_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t al, const uint8_t *in, size_t n, uint8_t *out)
 {

@@ -13,5 +13,5 @@ struct cp_in { int size, bytes; unsigned id; unsigned *flags; };
 struct cp_out { int size, error, used, type; unsigned id, flags; int unknown6, unknown7, unknown8, unknown9, pictures; };
 extern const void *const cp_hook_table[13];     /* implementation id, then XDAIS order, then process and control */
 /* for the test card, written after every picture */
-extern volatile struct cp_hook_stat { unsigned magic, opened, calls, pictures, errors, last_error, clocks_last, clocks_most, memory, kept, pool_free, stage, cached, ccfg, csr, ier, bench[8], bytes[8], took[8], used[8], cut, repeats, onchip[2], ksum; } cp_hook_stat;
+extern volatile struct cp_hook_stat { unsigned magic, opened, calls, pictures, errors, last_error, clocks_last, clocks_most, memory, kept, pool_free, stage, cached, ccfg, csr, ier, bench[8], bytes[8], took[8], used[8], cut, repeats, onchip[2], ksum, tasks, gap[16], probe[2]; } cp_hook_stat;
 #endif

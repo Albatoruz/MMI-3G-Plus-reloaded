@@ -7,7 +7,7 @@ ver, n, _, _, _, opt, _, tid = struct.unpack_from('<HHIIIHHH', b, 0); assert ver
 S = []
 for i in range(n):
     nm, pa, va, size, at, _, _, _, _, fl, _, _ = struct.unpack_from('<8sIIIIIIIIIHH', b, 22 + opt + 48 * i)
-    S.append((nm.rstrip(b'\0').decode('latin1'), pa, size, at, fl))
+    S.append((nm.rstrip(b'\0').decode('latin1'), pa if pa >= 0x80000000 else va, size, at, fl))      # code for the chip's own memory: where it is kept, not where it runs
 base = 0x81470080; mem = bytearray(0x7ff80); end = 0; cinit = b''
 for nm, pa, size, at, fl in S:
     if nm == '.cinit': cinit = b[at:at + size]; continue
@@ -22,6 +22,12 @@ while o + 8 <= len(cinit):                                                      
     mem[a - base:a - base + k] = cinit[o + 8:o + 8 + k]; o = (o + 8 + k + 7) & ~7
 end = (end + 127) & ~127; d = bytes(mem[:end])
 sym = lambda s: int(re.search(r'^([0-9a-f]{8})\s+%s\s*$' % s, mp, re.M).group(1), 16)
+if '_cp_hot_load' in mp:                                                         # the kept copy must be exactly the code in the listing
+    l0, r0, z0 = sym('_cp_hot_load'), sym('_cp_hot_run'), sym('_cp_hot_size'); k = 0
+    for l in open(sys.argv[4]):
+        m = re.match(r'([0-9a-f]{8})\s+([0-9a-f]{8})\b', l)
+        if m and r0 <= int(m.group(1), 16) < r0 + z0: k += 4; assert struct.unpack_from('<I', d, int(m.group(1), 16) - r0 + l0 - base)[0] == int(m.group(2), 16), l
+    assert k > z0 * 0.9, (k, z0); print('  %d bytes of it run from the memory on the chip at %08x' % (z0, r0))
 h = struct.pack('<4s5I', b'CPDS', base, end, sym('_cp_hook_table'), sym('_cp_hook_stat'), sum(struct.unpack('<%dI' % (end // 4), d)) & 0xffffffff)
 open(sys.argv[3], 'wb').write(h + d); print('  block %d bytes, table %08x, status %08x' % ((end,) + struct.unpack_from('<2I', h, 12)))
 if len(sys.argv) > 5:                                                            # for the simulator: the listing without the start values

@@ -25,7 +25,7 @@ int main(int c, char **v)
             s.opened, s.calls, s.pictures, s.errors, s.last_error, s.clocks_last, s.clocks_most, s.memory, s.kept, s.pool_free, s.stage, s.cached);
         printf("ccfg %08x csr %08x ier %08x\nbench", s.ccfg, s.csr, s.ier); for (r = 0; r < 8; r++) printf(" %u", s.bench[r]);
         printf("\ncalls"); for (r = 0; r < 8; r++) printf(" %u/%u:%u", s.used[r], s.bytes[r], s.took[r]); printf(" cut %u repeats %u onchip %u %u\nspeed: %u pictures decoded, %u repeats, %u.%u M clocks a picture\n", s.cut, s.repeats, s.onchip[0], s.onchip[1],
-            s.pictures - s.repeats, s.repeats, cpd_avg(&s) / 10, cpd_avg(&s) % 10);
+            s.pictures, s.repeats, cpd_avg(&s) / 10, cpd_avg(&s) % 10);
         return 0;
     }
     if (c == 3 && !strcmp(v[1], "blank")) return blank(v[2]);

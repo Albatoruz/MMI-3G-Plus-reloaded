@@ -8,7 +8,9 @@
 #include <stdint.h>
 int ap_hkdf(const uint8_t *key, size_t klen, const char *salt, const char *info, uint8_t out[32]);
 int ap_seal(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t alen, const uint8_t *in, size_t n, uint8_t *out);   /* out: n + 16 */
-int ap_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t alen, const uint8_t *in, size_t n, uint8_t *out);   /* n with the tag; out: n - 16 */
+int ap_open(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t alen, const uint8_t *in, size_t n, uint8_t *out);
+/* the same, faster, for pictures */
+int ap_open_big(const uint8_t key[32], const uint8_t nonce[12], const uint8_t *aad, size_t al, const uint8_t *in, size_t n, uint8_t *out);   /* n with the tag; out: n - 16 */
 void ap_nonce_count(uint8_t nonce[12], uint64_t n);
 void ap_nonce_text(uint8_t nonce[12], const char *eight);
 int ap_x25519(uint8_t out[32], const uint8_t secret[32], const uint8_t point[32]);     /* point 0 = the base point */

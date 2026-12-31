@@ -52,13 +52,16 @@ struct usbd_urb *usbd_free_urb(struct usbd_urb *);
 int usbd_setup_vendor(struct usbd_urb *, _uint32 flags, _uint16 request, _uint16 rtype,
                       _uint16 value, _uint16 index, void *addr, _uint32 len);
 int usbd_setup_bulk(struct usbd_urb *, _uint32 flags, void *addr, _uint32 len);
+int usbd_setup_interrupt(struct usbd_urb *, _uint32 flags, void *addr, _uint32 len);
 int usbd_abort_pipe(struct usbd_pipe *);
 int usbd_select_config(struct usbd_device *, _uint8);
 int usbd_select_interface(struct usbd_device *, _uint8, _uint8);
-typedef struct { _uint8 bLength, bDescriptorType, bInterfaceNumber, bAlternateSetting, bNumEndpoints, bInterfaceClass, bInterfaceSubClass, bInterfaceProtocol, iInterface; } usbd_interface_descriptor_t;
-typedef struct { _uint8 bLength, bDescriptorType, bEndpointAddress, bmAttributes; _uint16 wMaxPacketSize; _uint8 bInterval; } usbd_endpoint_descriptor_t;
-usbd_interface_descriptor_t *usbd_interface_descriptor(struct usbd_device *, _uint8 cfg, _uint8 ifc, _uint8 alt, struct usbd_desc_node **);
-usbd_endpoint_descriptor_t *usbd_endpoint_descriptor(struct usbd_device *, _uint8 cfg, _uint8 ifc, _uint8 alt, _uint8 ep, struct usbd_desc_node **);
+int usbd_reset_pipe(struct usbd_pipe *);
+#define USBD_URB_STATUS_MASK 0xFF000000u
+#define USBD_STATUS_CMP      0x01000000u
+#define USBD_STATUS_CMP_ERR  0x02000000u
+#define USBD_STATUS_ABORTED  0x08000000u
+#define USBD_TIME_INFINITY   0xFFFFFFFFu
 int usbd_io(struct usbd_urb *, struct usbd_pipe *,
             void (*)(struct usbd_urb *, struct usbd_pipe *, void *), void *, _uint32);
 int usbd_urb_status(struct usbd_urb *, _uint32 *, _uint32 *);

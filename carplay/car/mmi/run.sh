@@ -1,12 +1,14 @@
 #!/bin/ksh
 # CarPlay diagnostic card for the Audi MMI 3G+ (@VERSION@).
 # RUNS our wired CarPlay: switches the iPhone into CarPlay mode, pairs, proves the car's identity, brings up the network and AirPlay,
-# and shows the picture through our decoder on the video chip. No sound and no knob yet. For that it stops the stock iPod driver and
-# changes the video chip's memory (put back at the end). Nothing is installed: a power cycle brings the MMI back to normal.
+# and shows the picture through our decoder on the video chip. No sound of its own yet, music goes over the car's Bluetooth. For that it stops the stock iPod driver and
+# changes the video chip's memory (put back at the end). Nothing is installed: a power cycle brings the MMI
+# back to normal. Only a small diary stays (common.sh).
 SDPATH="${1:-$SDPATH}"
 [ -n "$SDPATH" ] && [ "$SDPATH" != "/" ] && [ -d "$SDPATH" ] || exit 1
 if [ -n "$CP_IN_RAM" ]; then . "${MP_TMP:-/tmp}/cp-common.sh"; else . "${SDPATH}/common.sh"; fi
-renice 54 -p $$ >/dev/null 2>&1
+# just below Audi's programs. Never "renice 54": that is priority 1 on the MMI, the keys took 5.5 minutes and the iPhone hung up (tester, test4)
+renice 1 -p $$ >/dev/null 2>&1
 
 if [ -z "$CP_IN_RAM" ]; then
     # one at a time (card taken out and put back: the first run goes on and saves to the card again)
@@ -24,6 +26,8 @@ exec > "${OUT}/log.txt" 2>&1
 echo "==== CarPlay diagnostic card @VERSION@, run $N"; date
 echo "software: $(cat "$TRAIN_FILE" 2>/dev/null)"
 hide_rules > "$HIDE"
+diary_open; diary_copy mmi-before
+diary "==== card @VERSION@, run $N, software $(cat "$TRAIN_FILE" 2>/dev/null)"
 [ -f "$MU_CFG" ] || { echo "NOT DONE: this is not an MMI 3G+ (9411) main unit"; rm -f "${LOCK:?}"; exit 1; }
 
 R="${MP_RAM:-/fs/tmpfs/cp}"
@@ -50,6 +54,18 @@ clean() {
 }
 # Taken out early or stopped: never leave the video chip half way.
 trap '' HUP INT TERM
+
+# Not while the MMI is still starting: Audi's main program runs only about 2:40 after power-on and keeps everything busy for another minute
+# (measured by the Android Auto project), and its USB programs come up in that time. The card can be in from the start.
+UP="$("${TMP_DIR}/cp-stack" uptime 2>/dev/null)"
+case "$UP" in ""|*[!0-9]*) UP=0; echo "how long the MMI has been on: unknown, waiting the whole time" ;; esac
+echo "the MMI has been on for $UP s"; diary "the MMI has been on for $UP s"
+W=$((${MP_SETTLE:-240} - UP))
+if [ "$W" -gt 0 ]; then
+    echo "it is still starting: waiting $W s"; picture wait "$W" &
+    while [ "$W" -gt 0 ]; do sleep "${MP_TICK:-1}"; W=$((W - 1)); done
+    echo "-- waited"; date
+fi
 
 # The picture: only on the software we know, with the chip as Audi left it and Android Auto not using it. Otherwise only the connection is tested.
 chip_is_audis() { "$R/cp-dsp" check "$R/cpdsp.bin" > "$RAW" 2>&1; cat "$RAW"; grep "= Audi's" "$RAW" > /dev/null; }
@@ -103,30 +119,72 @@ save_stack() {
     else rm -f "${OUT:?}/stack.new"; return 1; fi
 }
 
-guard 30 installed; keep "installed.txt"
-snap 1-before
+# how far it got, from the furthest point down
+far() {
+P=done
+if   grep "PLAYER HAS STOPPED" "$STK" > /dev/null 2>&1; then V="the picture stopped, Audi's player had ended: restart the MMI"; P=trouble
+elif grep "CARPLAY PICTURE ON THE SCREEN" "$STK" > /dev/null 2>&1; then V="CarPlay picture on the screen"
+elif grep "FIRST PICTURE from the phone" "$STK" > /dev/null 2>&1; then V="the iPhone sent its picture, but it did not reach the screen"
+elif grep "PAIRED:" "$STK" > /dev/null 2>&1; then V="AirPlay paired, no picture came from the iPhone"
+elif grep "reached the AirPlay" "$STK" > /dev/null 2>&1; then V="the iPhone connected to AirPlay, pairing did not finish"
+elif grep "AUTHENTICATION SUCCEEDED" "$STK" > /dev/null 2>&1; then V="Apple authentication succeeded, no AirPlay connection"
+elif grep -e "^paired" -e "\] paired" "$STK" > /dev/null 2>&1; then V="the iPhone trusts the car, Apple authentication did not succeed"
+elif grep "usbmux pipes open" "$STK" > /dev/null 2>&1; then V="the iPhone answers over USB, no trust yet"
+elif grep "CarPlay configuration" "$STK" > /dev/null 2>&1; then V="the iPhone switched to CarPlay mode, but its data channel did not open"
+elif grep -e "iPhone seen" -e "attach to the iPhone" "$STK" > /dev/null 2>&1; then V="the iPhone was seen, no trust yet"
+else V="no iPhone seen: try another cable"; P=nophone; fi
+}
 
-# Temporarily stop the stock iPod driver so our stack can claim the iPhone (it grabs 05ac first otherwise).
-# We do NOT restart it: a power cycle brings it back. This is the only thing the card changes on the MMI.
+guard 30 installed; keep "installed.txt"
+snap 1-before; diary_run
+
+# Temporarily stop what would take the iPhone: the program that starts Audi's iPod drivers for USB, and the ones it started if an iPhone is in already.
+# Never "slay io-fs-media": /fs/tmpfs, the memory our files are in, is an io-fs-media too (test4 lost them that way).
+# We do NOT restart it: a power cycle brings it back.
 echo "-- stopping the stock iPod driver for this session (a power cycle restores it)"
 slay -f -Q vdev-medialaunch 2>/dev/null
-slay -f -Q io-fs-media 2>/dev/null
+sleep 1
+pidin ar 2>/dev/null | grep -e "ipod.*usb:" -e "ipod.*busno=" | grep -v grep > "$RAW"
+while read -r _p _rest; do
+    case "$_p" in ""|*[!0-9]*) continue ;; esac
+    echo "stopping Audi's iPod driver $_p: $_rest"; kill "$_p"
+done < "$RAW"
+rm -f "${RAW:?}"
+[ -z "$VIDEO" ] || [ -f "$R/cp-dsp" ] || { VIDEO=; echo "picture: OFF (our files are gone from the memory)"; }
 sleep 1
 
-picture start 15 &
-echo "-- running CarPlay (up to 15 minutes, ends when the iPhone is unplugged)"
+ssh_state "before CarPlay"
+ASKED=   # "plug in the iPhone" only when CarPlay is ready for it: the first time it makes its keys first, up to 5 minutes
+echo "-- running CarPlay (6 minutes to plug in the iPhone, then up to 15 minutes; ends when the iPhone is unplugged)"
 date
-export MFI_DIR="$MFI" CP_VIDEO="$VIDEO" CP_SECONDS="${MP_SECONDS:-900}"
+export MFI_DIR="$MFI" CP_VIDEO="$VIDEO" CP_SECONDS="${MP_SECONDS:-900}" CP_TRUST="$(trust_file)"
 "${TMP_DIR}/cp-stack" > "$STK" 2>&1 &
-S=$!; T=0; NEXT=10; MARKS="60 180 420 780"
+_p=$!
+diary "CarPlay started, picture ${VIDEO:+on}${WHY:+off: $WHY}"
+S=$_p; WAS=; T=0; KEYS=; AGAIN=0; NEXT=10; MARKS="60 180 420 780 1140"
 # The log goes to the card while CarPlay runs: every 20 s, after 5 minutes every minute. The MMI's own messages at MARKS (they are overwritten in time).
-while kill -0 "$S" 2>/dev/null; do
-    [ "$T" -ge "${MP_MAX:-1220}" ] && { kill -9 "$S" 2>/dev/null; echo "STOPPED: no end after $T s"; echo "(stopped by the card after $T s)" >> "$STK"; break; }
+while :; do
+    if ! kill -0 "$S" 2>/dev/null; then
+        # the link broke before the session (code 1, the iPhone had answered): once more, three times at most. test9 run 1: the iPhone was still in an old session.
+        wait "$S" 2>/dev/null; _c=$?
+        [ "$_c" = 1 ] && [ "$AGAIN" -lt 3 ] && [ "$T" -lt 600 ] && grep "usbmux pipes open" "$STK" > /dev/null 2>&1 || break
+        AGAIN=$((AGAIN + 1)); echo "(the link broke: CarPlay starts again, $AGAIN)" >> "$STK"; echo "-- code $_c, CarPlay starts again ($AGAIN)"; diary "the link broke after $T s, CarPlay starts again ($AGAIN)"
+        picture replug 15 &
+        sleep "${MP_TICK:-1}"; "${TMP_DIR}/cp-stack" >> "$STK" 2>&1 &
+        S=$!
+    fi
+    [ "$T" -ge "${MP_MAX:-1560}" ] && { kill -9 "$S" 2>/dev/null; wait "$S" 2>/dev/null; _c=$?; echo "STOPPED: no end after $T s"; echo "(stopped by the card after $T s)" >> "$STK"; break; }
     sleep "${MP_TICK:-1}"; T=$((T + 1))
-    [ "$T" -ge "$NEXT" ] && { save_stack; [ "$T" -ge 300 ] && NEXT=$((T + 60)) || NEXT=$((T + 20)); }
-    for _m in $MARKS; do [ "$T" = "$_m" ] && card_there && { guard 40 messages; keep "2-after-${_m}s-messages.txt"; }; done
+    if [ -z "$ASKED" ]; then
+        if grep "plug in the iPhone\.\.\." "$STK" > /dev/null 2>&1; then ASKED=1; echo "-- ready for the iPhone after $T s"; diary "ready for the iPhone after $T s"; picture start 30 &
+        elif grep "making the car" "$STK" > /dev/null 2>&1; then      # in turns of 10 s, waited for: two of our pictures never at once
+            [ -n "$KEYS" ] || { KEYS=1; echo "-- making the keys first"; }; picture keys 10; T=$((T + 10)); fi
+    fi
+    [ "$T" -ge "$NEXT" ] && { save_stack; far; [ "$V" = "$WAS" ] || { WAS="$V"; diary "$V"; diary_last "$STK"; ssh_state "after $T s"; }; [ "$T" -ge 300 ] && NEXT=$((T + 60)) || NEXT=$((T + 20)); }
+    [ -n "$ASKED" ] && case "$T" in 90|180|270) grep -e "iPhone seen" -e "CarPlay configuration" "$STK" > /dev/null 2>&1 || picture start 15 & ;; esac      # nothing plugged in yet: say it again
+    for _m in $MARKS; do [ "$T" = "$_m" ] && card_there && { guard 40 messages; keep "2-after-${_m}s-messages.txt"; diary_last "$STK"; diary_run; ssh_state "after $T s"; }; done
 done
-wait "$S" 2>/dev/null; echo "-- CarPlay ended, code $?"; date
+echo "-- CarPlay ended, code $_c"; date; diary "CarPlay ended after $T s, code $_c"; diary_last "$STK"
 _n=0; while ! card_there && [ "$_n" -lt 60 ]; do sleep "${MP_TICK:-1}"; _n=$((_n + 1)); done      # taken out: put it back within a minute
 card_there && exec >> "${OUT}/log.txt" 2>&1       # after that the old open file writes nowhere
 save_stack || echo "could not save our log with the personal things hidden: not kept"
@@ -135,16 +193,7 @@ save_stack || echo "could not save our log with the personal things hidden: not 
 BACK=1
 if [ -n "$VIDEO" ]; then chip_is_audis || { "$R/cp-dsp" off; "$R/cp-chip" off; chip_is_audis || { BACK=; echo "Audi's decoder is NOT back: RESTART THE MMI"; }; }; fi
 
-# how far it got, from the furthest point down
-L="${OUT}/stack.txt"; P=done
-if   grep "CARPLAY PICTURE ON THE SCREEN" "$L" > /dev/null 2>&1; then V="CarPlay picture on the screen"
-elif grep "FIRST PICTURE from the phone" "$L" > /dev/null 2>&1; then V="the iPhone sent its picture, but it did not reach the screen"
-elif grep "PAIRED:" "$L" > /dev/null 2>&1; then V="AirPlay paired, no picture came from the iPhone"
-elif grep "reached the AirPlay" "$L" > /dev/null 2>&1; then V="the iPhone connected to AirPlay, pairing did not finish"
-elif grep "AUTHENTICATION SUCCEEDED" "$L" > /dev/null 2>&1; then V="Apple authentication succeeded, no AirPlay connection"
-elif grep -e "^paired" -e "\] paired" "$L" > /dev/null 2>&1; then V="the iPhone trusts the car, Apple authentication did not succeed"
-elif grep "iPhone" "$L" 2>/dev/null | grep -v "plug in the iPhone" > /dev/null; then V="the iPhone was seen, no trust yet"
-else V="no iPhone seen: try another cable"; P=nophone; fi
+L="${OUT}/stack.txt"; far; [ "$V" = "$WAS" ] || diary "$V"
 [ -n "$BACK" ] || P=trouble
 snap 3-end
 # App connect's own logs, if Android Auto is installed
@@ -152,6 +201,8 @@ for _f in "${RUN}/aa.log" "${RUN}/aa-bt.log" "${STATE}/aa-diary.log" "${STATE}/a
     [ -f "$_f" ] || continue
     cp "$_f" "$RAW" 2>/dev/null && keep "appconnect-${_f##*/}.txt"
 done
-echo "RESULT: $V"; { echo "$V"; grep "PHONE: " "$L" 2>/dev/null; } > "${OUT}/RESULT.txt"; date
+ssh_state "at the end"
+diary "finished, Audi's decoder $([ -n "$BACK" ] && echo "is back" || echo "is NOT back")"
+echo "RESULT: $V"; { echo "$V"; grep "PHONE: " "$L" 2>/dev/null; } > "${OUT}/RESULT.txt"; date; diary_copy mmi; diary_run
 picture "$P" 20
 clean; exit 0

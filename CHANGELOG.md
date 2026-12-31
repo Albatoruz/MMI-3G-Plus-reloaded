@@ -4,6 +4,15 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
+## Branch `carplay`, 2026-12-31: runs with a real iPhone, install card (in development, no release)
+- CarPlay's picture, the MMI's knob and buttons (through App connect) and music over the car's Bluetooth worked with a real iPhone (car, parked)
+- Our decoder is about a third faster. A parked map is mostly at 17 to 20 pictures a second (car); on a drive a moving map is still too slow
+- Audi's media player stopped once in a test. CarPlay now reports to the video chip's watchdog, and ends cleanly if the player stops (car, parked)
+- Less work for the MMI's processor: 10 to 13 % for CarPlay while parked (car)
+- New install card, rescue card and the tool that makes them. CarPlay shows nothing until it is opened in App connect (**PC only**).
+  App connect needs an update before it can open CarPlay
+- Not there yet: CarPlay's own sound, Siri, calls, microphone. The reversing camera has not been tested while CarPlay runs
+
 ## Branch `carplay`, 2026-12-30: more complete logs from the CarPlay test card (in development, no release)
 - The log is saved to the card while CarPlay runs, so it is kept if the MMI hangs or the card is taken out early (PC)
 - Every step has its time and a failed one its reason; also iPhone model and iOS version, processor load, decoder counters, the MMI's own

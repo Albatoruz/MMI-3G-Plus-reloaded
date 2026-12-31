@@ -16,6 +16,8 @@ struct cp_netif {
     struct cp_ncm *ncm;
     unsigned char mac[6];
     unsigned tx_frames;      /* frames the stack has sent (for tests / diagnostics) */
+#define CP_HELD_MAX 128
+    unsigned char held[CP_HELD_MAX]; unsigned held_n, held_count, saved;      /* the newest TCP confirmation, kept while more packets wait; how many were not needed */
 };
 
 /* Call lwip_init() once before this. Adds and brings up the interface over ncm, and requests an

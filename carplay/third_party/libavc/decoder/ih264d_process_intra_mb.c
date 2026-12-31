@@ -34,6 +34,12 @@
  */
 
 #include <string.h>
+/* CarPlay project change: a block of coefficients is 8 byte aligned and small, so clear it on the spot */
+#ifdef _TMS320C6X
+#define CP_ZERO(p,n) do { WORD32 z_; double *d_ = (double *)(p); _Pragma("MUST_ITERATE(4,16,4)") for(z_ = 0; z_ < (n) / 4; z_++) d_[z_] = 0; } while(0)
+#else
+#define CP_ZERO(p,n) memset(p, 0, (n) * sizeof(WORD16))
+#endif
 #include "ih264d_bitstrm.h"
 #include "ih264d_defs.h"
 #include "ih264d_debug.h"
@@ -217,7 +223,7 @@ UWORD32 ih264d_unpack_coeff4x4_8x8blk(dec_struct_t * ps_dec,
     // sub 0
     if(ui2_luma_csbp & 0x1)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         dc_only_flag = ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -229,7 +235,7 @@ UWORD32 ih264d_unpack_coeff4x4_8x8blk(dec_struct_t * ps_dec,
     // sub 1
     if(ui2_luma_csbp & 0x2)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         dc_only_flag = ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -240,7 +246,7 @@ UWORD32 ih264d_unpack_coeff4x4_8x8blk(dec_struct_t * ps_dec,
     // sub 2
     if(ui2_luma_csbp & 0x10)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         dc_only_flag = ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -251,7 +257,7 @@ UWORD32 ih264d_unpack_coeff4x4_8x8blk(dec_struct_t * ps_dec,
     // sub 3
     if(ui2_luma_csbp & 0x20)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         dc_only_flag = ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -272,7 +278,7 @@ WORD32 ih264d_unpack_coeff8x8_8x8blk_cavlc(dec_struct_t * ps_dec,
     PROFILE_DISABLE_UNPACK_LUMA()
     if(ui2_luma_csbp & 0x33)
     {
-        memset(pi2_out_coeff_data,0,64*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,64);
     }
 
     if(!u1_mb_field_decoding_flag)
@@ -372,7 +378,7 @@ void ih264d_unpack_coeff4x4_8x8blk_chroma(dec_struct_t * ps_dec,
 
     if(ui2_chroma_csbp & 0x1)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -380,7 +386,7 @@ void ih264d_unpack_coeff4x4_8x8blk_chroma(dec_struct_t * ps_dec,
     pi2_out_coeff_data += 16;
     if(ui2_chroma_csbp & 0x2)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -389,7 +395,7 @@ void ih264d_unpack_coeff4x4_8x8blk_chroma(dec_struct_t * ps_dec,
     pi2_out_coeff_data += 16;
     if(ui2_chroma_csbp & 0x4)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -398,7 +404,7 @@ void ih264d_unpack_coeff4x4_8x8blk_chroma(dec_struct_t * ps_dec,
     pi2_out_coeff_data += 16;
     if(ui2_chroma_csbp & 0x8)
     {
-        memset(pi2_out_coeff_data,0,16*sizeof(WORD16));
+        CP_ZERO(pi2_out_coeff_data,16);
         ih264d_unpack_coeff4x4_4x4blk(ps_dec,
                                       pi2_out_coeff_data,
                                       pu1_inv_scan);
@@ -652,7 +658,7 @@ UWORD32 ih264d_unpack_luma_coeff8x8_mb(dec_struct_t * ps_dec,
             WORD32 num_coeff = 0;
 
             /* memset 64 coefficient to zero */
-            memset(pi2_out_coeff_data,0,64*sizeof(WORD16));
+            CP_ZERO(pi2_out_coeff_data,64);
 
             u4_sig_coeff_map = ps_tu_8x8->au4_sig_coeff_map[1];
 

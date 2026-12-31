@@ -11,14 +11,19 @@
 #include "ih264d_structs.h"
 #include "ih264d_function_selector.h"
 void ih264d_init_arch(dec_struct_t *d) { d->e_processor_arch = ARCH_NA; }
+void cp_cabac_table(void);
 #ifdef _TMS320C6X
 #include "cp_avc_c64.h"
 #endif
 void ih264d_init_function_ptr(dec_struct_t *d)
 {
-    ih264d_init_function_ptr_generic(d);
+    ih264d_init_function_ptr_generic(d); cp_cabac_table();
 #if defined _TMS320C6X && !defined CP_PLAIN
     { int i; for (i = 0; i < 16; i++) d->apf_inter_pred_luma[i] = cp_c64_luma; }
+    d->pf_iquant_itrans_recon_luma_4x4 = cp_c64_it4; d->pf_iquant_itrans_recon_luma_4x4_dc = cp_c64_it4d; d->pf_iquant_itrans_recon_luma_8x8 = cp_c64_it8;
+    d->pf_iquant_itrans_recon_chroma_4x4 = cp_c64_it4c; d->pf_iquant_itrans_recon_chroma_4x4_dc = cp_c64_it4cd;
+    d->pf_deblk_luma_horz_bslt4 = cp_c64_dlhw; d->pf_deblk_luma_vert_bslt4 = cp_c64_dlvw; d->pf_deblk_luma_horz_bs4 = cp_c64_dlhs; d->pf_deblk_luma_vert_bs4 = cp_c64_dlvs;
+    d->pf_deblk_chroma_horz_bslt4 = cp_c64_dchw; d->pf_deblk_chroma_vert_bslt4 = cp_c64_dcvw; d->pf_deblk_chroma_horz_bs4 = cp_c64_dchs; d->pf_deblk_chroma_vert_bs4 = cp_c64_dcvs;
     d->pf_inter_pred_chroma = cp_c64_chroma; d->pf_weighted_pred_luma = cp_c64_weight_luma; d->pf_weighted_pred_chroma = cp_c64_weight_chroma;
 #endif
 }

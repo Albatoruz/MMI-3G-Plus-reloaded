@@ -59,6 +59,7 @@ static err_t accept_cb(void *arg, struct tcp_pcb *newpcb, err_t err)
     tcp_arg(newpcb, s);
     tcp_recv(newpcb, conn_recv_cb);
     tcp_err(newpcb, conn_err_cb);
+    if (newpcb->mss > CP_PHONE_MSS) newpcb->mss = CP_PHONE_MSS;      /* small packets to the phone, see CP_MUX_SEG; what it sends us stays large */
     tcp_nagle_disable(newpcb); /* control replies should go out promptly */
     return ERR_OK;
 }
@@ -109,9 +110,9 @@ static int put(struct cp_apserver *s, const uint8_t *b, size_t n)
     u32_t t = sys_now();
     while (n) {
         size_t k; if (!s->conn || s->conn_closed || sys_now() - t > 5000) return -1;
-        k = tcp_sndbuf(s->conn); if (k > n) k = n; if (k > 4096) k = 4096;
+        k = tcp_sndbuf(s->conn); if (k > n) k = n; if (k > 1024) k = 1024;      /* 43 small packets: lwIP queues 128 at most */
         if (k && tcp_write(s->conn, b, (u16_t)k, TCP_WRITE_FLAG_COPY) == ERR_OK) { b += k; n -= k; }
-        if (s->conn) tcp_output(s->conn);
+        if (s->conn) { if (s->conn->cwnd < CP_PHONE_CWND) s->conn->cwnd = CP_PHONE_CWND; tcp_output(s->conn); }
         if (n) s->pump(s->pump_ctx);
     }
     return 0;

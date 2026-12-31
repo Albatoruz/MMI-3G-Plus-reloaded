@@ -4,11 +4,13 @@
  * and the record has the keys and ids. No iPhone and no car. Exits 0 only on success. */
 #include "cp_pair.h"
 #include "cp_plist.h"
+#include "cp_pairfile.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/pk.h"
@@ -95,6 +97,20 @@ int main(void)
         if (!hid || strlen(hid) != 36) { printf("  bad HostID\n"); fails++; }
         if (!buid || strcmp(buid, "TEST-BUID-0001")) { printf("  bad SystemBUID\n"); fails++; }
         if (!fails) printf("  record has both private keys, HostID %s, SystemBUID %s\n", hid, buid);
+    }
+
+    /* kept in a file: the same again; half a file or none is not taken */
+    {
+        char p[80]; struct pl *b; size_t l1 = 0, l2 = 0, n1, n2; const unsigned char *k1 = pl_get_data(rec, "RootPrivateKey", &l1), *k2; FILE *f;
+        snprintf(p, sizeof p, "trust-test-%u-%u.xml", (unsigned)time(NULL), (unsigned)(size_t)&p % 99991u ^ (unsigned)getpid());
+        if (cp_pairfile_load(p) || cp_pairfile_load("")) { printf("  a file that is not there was taken\n"); fails++; }
+        if (cp_pairfile_save(p, rec) || cp_pairfile_save(p, rec)) { printf("  trust not saved\n"); fails++; }
+        b = cp_pairfile_load(p); k2 = b ? pl_get_data(b, "RootPrivateKey", &l2) : 0;
+        { char *x = pl_to_xml(rec, &n1), *y = b ? pl_to_xml(b, &n2) : 0; if (!k1 || !k2 || l1 != l2 || memcmp(k1, k2, l1) || !y || strcmp(x, y)) { printf("  trust came back different\n"); fails++; } else printf("  trust kept in a file and read again: ok\n"); free(x); free(y); }
+        pl_free(b);
+        if ((f = fopen(p, "r+b")) != 0) { fseek(f, 300, SEEK_SET); fwrite("<<<<<<<<", 1, 8, f); fclose(f); f = fopen(p, "wb"); fwrite("<plist><dict><key>HostID</key>", 1, 30, f); fclose(f); }
+        if ((b = cp_pairfile_load(p)) != 0) { printf("  half a file was taken\n"); fails++; pl_free(b); }
+        remove(p);
     }
 
     pl_free(rec);

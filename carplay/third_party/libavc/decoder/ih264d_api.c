@@ -2184,6 +2184,7 @@ WORD32 check_app_out_buf_size(dec_struct_t *ps_dec)
 /*                                                                           */
 /*****************************************************************************/
 
+UWORD32 cp_rows_done(const void *src, const void *dst);      /* CarPlay project change */
 WORD32 ih264d_video_decode(iv_obj_t *dec_hdl, void *pv_api_ip, void *pv_api_op)
 {
     /* ! */
@@ -2892,6 +2893,9 @@ WORD32 ih264d_video_decode(iv_obj_t *dec_hdl, void *pv_api_ip, void *pv_api_op)
             {
                 ps_dec->u4_fmt_conv_cur_row = 0;
                 ps_dec->u4_output_present = 1;
+                /* CarPlay project change: copied row by row while it was decoded? */
+                if(cp_rows_done(ps_dec->s_disp_frame_info.pv_y_buf, ps_dec->s_disp_op.s_disp_frm_buf.pv_y_buf) == ps_dec->s_disp_frame_info.u4_y_ht)
+                    ps_dec->u4_fmt_conv_cur_row = ps_dec->s_disp_frame_info.u4_y_ht;
             }
         }
 

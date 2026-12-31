@@ -2,6 +2,10 @@
 #include "cp_pair.h"
 
 #include <stdio.h>
+#include <pthread.h>
+#ifdef __QNX__
+#include <sched.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -39,12 +43,8 @@ static int make_cert(mbedtls_pk_context *subject, const char *subject_name, mbed
 {
     mbedtls_x509write_cert crt;
     unsigned char serial = 1;              /* 0 is rejected, as in libimobiledevice */
-    char from[16], until[16];
-    time_t now = time(NULL), later = now + 10L * 365 * 24 * 3600;
-    struct tm *tm;
+    const char *from = "20200101000000", *until = "20491231235959";      /* fixed: the MMI's clock starts at 1970 */
     int rc;
-    tm = gmtime(&now);  strftime(from, sizeof from, "%Y%m%d%H%M%S", tm);
-    tm = gmtime(&later); strftime(until, sizeof until, "%Y%m%d%H%M%S", tm);
     mbedtls_x509write_crt_init(&crt);
     mbedtls_x509write_crt_set_version(&crt, MBEDTLS_X509_CRT_VERSION_3);
     mbedtls_x509write_crt_set_md_alg(&crt, MBEDTLS_MD_SHA256);
@@ -69,6 +69,37 @@ static int data_item(struct pl *d, const char *key, const unsigned char *pem)
     return v ? pl_set(d, key, v) : -1;
 }
 
+/* The two RSA keys take a minute or more on the MMI (5.5 minutes at the lowest priority: the iPhone hung up meanwhile, seen in a car).
+ * So they are made ahead, before the iPhone is plugged in, below everything else that runs. */
+static struct { pthread_t th; int started; volatile int done, ok; mbedtls_pk_context root, host; } K;
+static void *key_thread(void *x)
+{
+    mbedtls_ctr_drbg_context g; (void)x;
+#ifdef __QNX__
+    { int pol; struct sched_param p; if (!pthread_getschedparam(pthread_self(), &pol, &p) && p.sched_priority > 8) { p.sched_priority = 8; pthread_setschedparam(pthread_self(), pol, &p); } }
+#endif
+    mbedtls_ctr_drbg_init(&g);
+    K.ok = !mbedtls_ctr_drbg_seed(&g, cp_entropy, NULL, (const unsigned char *)"cp-keys", 7) && !make_rsa(&K.root, &g) && !make_rsa(&K.host, &g);
+    mbedtls_ctr_drbg_free(&g); K.done = 1;
+    return 0;
+}
+int cp_pair_prepared(void) { return !K.started || K.done; }
+void cp_pair_prepare(void)
+{
+    if (K.started) return;
+    mbedtls_pk_init(&K.root); mbedtls_pk_init(&K.host); K.ok = K.done = 0;
+    K.started = pthread_create(&K.th, 0, key_thread, 0) == 0;
+}
+static int take_keys(mbedtls_pk_context *root, mbedtls_pk_context *host)
+{
+    cp_pair_prepare();
+    if (!K.started) return -1;
+    pthread_join(K.th, 0); K.started = 0;
+    if (!K.ok) { mbedtls_pk_free(&K.root); mbedtls_pk_free(&K.host); return -1; }
+    *root = K.root; *host = K.host;        /* they own the keys now */
+    return 0;
+}
+
 int cp_pair_generate(struct pl **out, const unsigned char *device_pubkey_pem, size_t len,
                      const char *system_buid)
 {
@@ -90,8 +121,7 @@ int cp_pair_generate(struct pl **out, const unsigned char *device_pubkey_pem, si
 
     if ((rc = mbedtls_ctr_drbg_seed(&drbg, cp_entropy, NULL, (const unsigned char *)"cp-pair", 7)) ||
         (rc = mbedtls_pk_parse_public_key(&device, dev, len + 1)) ||
-        (rc = make_rsa(&root, &drbg)) ||
-        (rc = make_rsa(&host, &drbg)) ||
+        (rc = take_keys(&root, &host)) ||
         (rc = make_cert(&root, ROOT_NAME, &root, 1, &drbg, pem, 8192)) || data_item(d, "RootCertificate", pem) ||
         (rc = make_cert(&host, HOST_NAME, &root, 0, &drbg, pem, 8192)) || data_item(d, "HostCertificate", pem) ||
         (rc = make_cert(&device, DEVICE_NAME, &root, 0, &drbg, pem, 8192)) || data_item(d, "DeviceCertificate", pem) ||

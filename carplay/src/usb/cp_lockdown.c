@@ -196,11 +196,13 @@ const char *lockdown_pair(struct lockdown *ld, const char *system_buid, struct p
 
     devpub = get_data_value(ld, "DevicePublicKey", &devlen, 10000);
     if (!devpub) return "NoDevicePublicKey";
+    cp_note("Trust: our keys (made since the start, this can take a while)");
     if (cp_pair_generate(&record, devpub, devlen, system_buid ? system_buid : "") != 0 || !record) {
         free(devpub);
         return "PairRecordFailed";
     }
     free(devpub);
+    cp_note("Trust: keys ready, asking the iPhone");
 
     for (;;) {
         struct pl *req = make_request("Pair");

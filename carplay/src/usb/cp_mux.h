@@ -22,7 +22,7 @@
 
 #define CP_MUX_LOCKDOWN_PORT 62078
 
-/* The bulk transport. write sends one buffer (0 on success). read returns bytes read, 0 on
+/* The bulk transport. write sends one buffer (0 on success; 1 = nothing of it arrived, send it again, best in another shape). read returns bytes read, 0 on
  * timeout, <0 on error. */
 struct cp_mux_io {
     int (*write)(void *ctx, const uint8_t *buf, size_t len);

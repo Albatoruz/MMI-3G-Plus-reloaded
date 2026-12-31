@@ -21,13 +21,25 @@ struct cp_ncm {
     int next;                 /* datagram of the first block to hand out next */
 };
 
-size_t cp_ncm_wrap(uint8_t *out, size_t cap, uint16_t seq, const uint8_t *frame, size_t flen)
+size_t cp_ncm_wrap(uint8_t *out, size_t cap, uint16_t seq, const uint8_t *frame, size_t flen) { return cp_ncm_wrap_try(out, cap, seq, frame, flen, 0); }
+
+/* where the frame begins at try k: a multiple of 4, as the iPhone asks. Try 1 lies across two USB packets: that went
+ * through in test11 after the plain one, the same again and one moved by 4 bytes had not. */
+static size_t place(unsigned k, size_t flen)
 {
-    size_t dgram_off = NTH_LEN + NDP_MIN;
+    static const uint16_t PAD[8] = { 0, 0, 0, 36, 132, 0, 4, 260 }; size_t first = NTH_LEN + NDP_MIN, cut = 0;
+    k &= 7;
+    if (k == 1) cut = flen / 2; else if (k == 2) cut = flen / 3; else if (k == 5) cut = flen * 2 / 3;
+    if (cut && cut < 512 - first) return (512 - cut) & ~(size_t)3;
+    return first + PAD[k];
+}
+size_t cp_ncm_wrap_try(uint8_t *out, size_t cap, uint16_t seq, const uint8_t *frame, size_t flen, unsigned k)
+{
+    size_t dgram_off = place(k, flen);
     size_t total = dgram_off + flen;
     if (total % 512 == 0) total++;            /* a transfer that ends on a full packet would not end for the phone */
     if (!frame || flen == 0 || total > cap || total > 0xFFFF) return 0;
-    out[total - 1] = 0;
+    memset(out + NTH_LEN + NDP_MIN, 0, dgram_off - NTH_LEN - NDP_MIN); out[total - 1] = 0;
 
     /* NTH16 */
     out[0] = 'N'; out[1] = 'C'; out[2] = 'M'; out[3] = 'H';
@@ -84,10 +96,15 @@ int cp_ncm_send_frame(struct cp_ncm *n, const uint8_t *frame, size_t len)
 {
     uint8_t ntb[NCM_BUF];
     size_t t;
+    unsigned k = 0;
+    int rc;
     if (!n) return -1;
-    t = cp_ncm_wrap(ntb, sizeof ntb, n->seq++, frame, len);
-    if (!t) return -1;
-    return n->io.write(n->io.ctx, ntb, t) == 0 ? 0 : -1;
+    do {
+        t = cp_ncm_wrap_try(ntb, sizeof ntb, n->seq, frame, len, k++);
+        if (!t) return -1;
+    } while ((rc = n->io.write(n->io.ctx, ntb, t)) == 1);
+    n->seq++;
+    return rc == 0 ? 0 : -1;
 }
 
 int cp_ncm_recv_frame(struct cp_ncm *n, uint8_t *buf, size_t maxlen, int timeout_ms)

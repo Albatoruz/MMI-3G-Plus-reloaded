@@ -1178,6 +1178,29 @@ void ih264d_rep_mv_colz(dec_struct_t *ps_dec,
     UWORD8 *pu1_colz = ps_dec->pu1_col_zero_flag + ps_dec->i4_submb_ofst
                     + u4_sub_mb_num;
 
+#ifdef _TMS320C6X   /* CarPlay project change: whole words for the usual case, a whole macroblock */
+    if(u1_wd == 4)
+    {
+        UWORD32 u4_a = _mem4(ps_mv_pred_src), u4_b = _mem4((UWORD8 *)ps_mv_pred_src + 4), u4_c = _mem4((UWORD8 *)ps_mv_pred_src + 8);
+        UWORD32 u4_z = _pack2(u1_colz, u1_colz);
+        u4_z |= u4_z << 8;
+#pragma MUST_ITERATE(1, 4, 1)
+        for(k = 0; k < u1_ht; k++)
+        {
+            UWORD8 *restrict pu1_d = (UWORD8 *)ps_mv_pred_dst;
+            _mem8(pu1_d) = _itoll(u4_b, u4_a);
+            _mem8(pu1_d + 8) = _itoll(u4_a, u4_c);
+            _mem8(pu1_d + 16) = _itoll(u4_c, u4_b);
+            _mem8(pu1_d + 24) = _itoll(u4_b, u4_a);
+            _mem8(pu1_d + 32) = _itoll(u4_a, u4_c);
+            _mem8(pu1_d + 40) = _itoll(u4_c, u4_b);
+            _mem4(pu1_colz) = u4_z;
+            pu1_colz += SUB_BLK_WIDTH;
+            ps_mv_pred_dst += SUB_BLK_WIDTH;
+        }
+        return;
+    }
+#endif
     for(k = 0; k < u1_ht; k++)
     {
         for(m = 0; m < u1_wd; m++)

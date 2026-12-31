@@ -24,4 +24,6 @@ void ap_media_init(struct ap_media *m, struct ap_pair *pair, void (*video)(void 
 void ap_media_tick(struct ap_media *m);                   /* now and then: clock questions */
 int  ap_media_key(struct ap_media *m);                    /* asks the phone for a key picture; 0 = sent */
 int  ap_media_knob(struct ap_media *m, int press, int home, int back, int x, int y, int turn);
+int ap_media_open(struct ap_media *m, const char *url);     /* "maps:", "mobilephone:", "music:" */
+int ap_media_siri(struct ap_media *m);
 #endif

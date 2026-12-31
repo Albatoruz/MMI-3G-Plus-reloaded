@@ -31,6 +31,7 @@
  */
 #include "ih264d_bitstrm.h"
 #include "ih264d_defs.h"
+#include <string.h>
 #include "ih264_typedefs.h"
 #include "ih264_macros.h"
 #include "ih264_platform_macros.h"
@@ -113,6 +114,21 @@ WORD32 ih264d_find_start_code(UWORD8 *pu1_buf,
     ui_curPosTemp = u4_cur_pos;
     while(u4_cur_pos < u4_max_ofst)
     {
+        /* CarPlay project change: four bytes without a zero hold no start code */
+        if(!zero_byte_cnt && u4_cur_pos + 4 <= u4_max_ofst)
+        {
+            UWORD32 u4_w;
+#ifdef _TMS320C6X
+            u4_w = _mem4(pu1_buf + u4_cur_pos);
+#else
+            memcpy(&u4_w, pu1_buf + u4_cur_pos, 4);
+#endif
+            if(!((u4_w - 0x01010101u) & ~u4_w & 0x80808080u))
+            {
+                u4_cur_pos += 4;
+                continue;
+            }
+        }
 
         if(pu1_buf[u4_cur_pos] == 0)
             zero_byte_cnt++;

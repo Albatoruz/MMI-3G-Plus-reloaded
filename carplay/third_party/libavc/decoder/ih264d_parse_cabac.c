@@ -61,6 +61,7 @@
  ********************************************************************************
  */
 
+#ifdef CP_PLAIN   /* CarPlay project change: src/dsp/cp_avc_cabac.c does this */
 UWORD8 ih264d_read_coeff4x4_cabac(dec_bit_stream_t *ps_bitstrm,
                                   UWORD32 u4_ctxcat,
                                   bin_ctxt_model_t *ps_ctxt_sig_coeff,
@@ -566,6 +567,7 @@ UWORD8 ih264d_read_coeff4x4_cabac(dec_bit_stream_t *ps_bitstrm,
     ps_bitstrm->u4_ofst = u4_offset;
     return (u4_coded_flag);
 }
+#endif
 /*!
  ********************************************************************************
  *   \if Function name : ih264d_read_coeff8x8_cabac \endif
@@ -579,6 +581,7 @@ UWORD8 ih264d_read_coeff4x4_cabac(dec_bit_stream_t *ps_bitstrm,
  ********************************************************************************
  */
 
+#ifdef CP_PLAIN   /* CarPlay project change: src/dsp/cp_avc_cabac.c does this */
 void ih264d_read_coeff8x8_cabac(dec_bit_stream_t *ps_bitstrm,
                                 dec_struct_t *ps_dec, /*!< pointer to access global variables*/
                                 dec_mb_info_t *ps_cur_mb_info)
@@ -1023,6 +1026,7 @@ void ih264d_read_coeff8x8_cabac(dec_bit_stream_t *ps_bitstrm,
     ps_cab_env->u4_code_int_range = u4_code_int_range;
     ps_bitstrm->u4_ofst = u4_offset;
 }
+#endif
 
 /*****************************************************************************/
 /*                                                                           */
@@ -1089,7 +1093,7 @@ UWORD32 ih264d_cabac_parse_8x8block(WORD16 *pi2_coeff_block,
 
     ps_src_bin_ctxt = ps_cbf + u4_ctxinc;
 
-    u4_top0 = ih264d_read_coeff4x4_cabac( ps_bitstrm,
+    u4_top0 = CP_READ_4x4( ps_bitstrm,
                                          u4_ctx_cat, ps_sig_coeff_flag, ps_dec,
                                          ps_src_bin_ctxt);
 
@@ -1104,7 +1108,7 @@ UWORD32 ih264d_cabac_parse_8x8block(WORD16 *pi2_coeff_block,
 
     ps_src_bin_ctxt = ps_cbf + u4_ctxinc;
 
-    u4_top1 = ih264d_read_coeff4x4_cabac(ps_bitstrm,
+    u4_top1 = CP_READ_4x4(ps_bitstrm,
                                          u4_ctx_cat, ps_sig_coeff_flag, ps_dec,
                                          ps_src_bin_ctxt);
 
@@ -1120,7 +1124,7 @@ UWORD32 ih264d_cabac_parse_8x8block(WORD16 *pi2_coeff_block,
 
     ps_src_bin_ctxt = ps_cbf + u4_ctxinc;
 
-    u4_subblock_coded = ih264d_read_coeff4x4_cabac(ps_bitstrm, u4_ctx_cat,
+    u4_subblock_coded = CP_READ_4x4(ps_bitstrm, u4_ctx_cat,
                                                    ps_sig_coeff_flag, ps_dec,
                                                    ps_src_bin_ctxt);
 
@@ -1136,7 +1140,7 @@ UWORD32 ih264d_cabac_parse_8x8block(WORD16 *pi2_coeff_block,
 
     ps_src_bin_ctxt = ps_cbf + u4_ctxinc;
 
-    u4_subblock_coded = ih264d_read_coeff4x4_cabac(ps_bitstrm, u4_ctx_cat,
+    u4_subblock_coded = CP_READ_4x4(ps_bitstrm, u4_ctx_cat,
                                                    ps_sig_coeff_flag, ps_dec,
                                                    ps_src_bin_ctxt);
 
@@ -1334,7 +1338,7 @@ WORD32 ih264d_parse_residual4x4_cabac(dec_struct_t * ps_dec,
 
                 dec_bit_stream_t * const ps_bitstrm = ps_dec->ps_bitstrm;
 
-                ih264d_read_coeff8x8_cabac( ps_bitstrm,
+                CP_READ_8x8( ps_bitstrm,
                                            ps_dec, ps_cur_mb_info);
 
                 pu1_left_nnz[0] = 1;
@@ -1363,7 +1367,7 @@ WORD32 ih264d_parse_residual4x4_cabac(dec_struct_t * ps_dec,
 
                 dec_bit_stream_t * const ps_bitstrm = ps_dec->ps_bitstrm;
 
-                ih264d_read_coeff8x8_cabac(ps_bitstrm,
+                CP_READ_8x8(ps_bitstrm,
                                            ps_dec, ps_cur_mb_info);
 
                 pu1_left_nnz[0] = 1;
@@ -1391,7 +1395,7 @@ WORD32 ih264d_parse_residual4x4_cabac(dec_struct_t * ps_dec,
 
                 dec_bit_stream_t * const ps_bitstrm = ps_dec->ps_bitstrm;
 
-                ih264d_read_coeff8x8_cabac(ps_bitstrm,
+                CP_READ_8x8(ps_bitstrm,
                                            ps_dec, ps_cur_mb_info);
 
                 pu1_left_nnz[2] = 1;
@@ -1419,7 +1423,7 @@ WORD32 ih264d_parse_residual4x4_cabac(dec_struct_t * ps_dec,
 
                 dec_bit_stream_t * const ps_bitstrm = ps_dec->ps_bitstrm;
 
-                ih264d_read_coeff8x8_cabac(ps_bitstrm,
+                CP_READ_8x8(ps_bitstrm,
                                            ps_dec, ps_cur_mb_info);
 
                 pu1_left_nnz[2] = 1;
@@ -1499,7 +1503,7 @@ WORD32 ih264d_parse_residual4x4_cabac(dec_struct_t * ps_dec,
             ps_src_bin_ctxt = (ps_dec->p_cbf_t[CHROMA_DC_CTXCAT]) + u4_ctx_inc;
 
             uc_codedBlockFlag =
-                            ih264d_read_coeff4x4_cabac(ps_bitstrm,
+                            CP_READ_4x4(ps_bitstrm,
                                             CHROMA_DC_CTXCAT,
                                             ps_dec->p_significant_coeff_flag_t[CHROMA_DC_CTXCAT],
                                             ps_dec, ps_src_bin_ctxt);

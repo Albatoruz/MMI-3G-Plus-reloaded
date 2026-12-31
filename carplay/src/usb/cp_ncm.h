@@ -14,7 +14,7 @@
 #include <stdint.h>
 
 struct cp_ncm_io {
-    int (*write)(void *ctx, const uint8_t *buf, size_t len);     /* 0 ok */
+    int (*write)(void *ctx, const uint8_t *buf, size_t len);     /* 0 ok, 1 = nothing of it arrived, send it again in another shape */
     int (*read)(void *ctx, uint8_t *buf, size_t maxlen, int timeout_ms); /* >0/0/<0 */
     void *ctx;
 };
@@ -23,6 +23,9 @@ struct cp_ncm_dgram { const uint8_t *data; size_t len; };
 
 /* Wrap one Ethernet frame into an NTB-16. Returns the NTB length, or 0 if it does not fit. */
 size_t cp_ncm_wrap(uint8_t *out, size_t cap, uint16_t seq, const uint8_t *frame, size_t flen);
+
+/* The same with the frame at another place, for try 1, 2 ...: zeros in front of it, or put so that it lies across two USB packets. */
+size_t cp_ncm_wrap_try(uint8_t *out, size_t cap, uint16_t seq, const uint8_t *frame, size_t flen, unsigned k);
 
 /* Parse an NTB-16, filling up to maxd datagrams that point into ntb. Returns the count, or -1 if
  * the block is malformed. */

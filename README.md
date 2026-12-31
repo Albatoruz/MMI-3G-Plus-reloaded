@@ -1,7 +1,7 @@
 # MMI 3G+ reloaded (Beta)
 
-> **You are on the branch `carplay`: Apple CarPlay over the cable, in development.** It has **never run with a real iPhone** and there is no release of it.
-> It has a picture path but no sound and no knob yet. Start with [carplay/README.md](carplay/README.md). Everything below is about Android Auto; for that, use the branch `main`.
+> **You are on the branch `carplay`: Apple CarPlay over the cable, in development.** Its picture has run with a real iPhone in one parked car; there is no release of it.
+> Music goes over Bluetooth, a moving map is still slow, and the install card has only been tested on a PC. Start with [carplay/README.md](carplay/README.md). Everything below is about Android Auto; for that, use the branch `main`.
 
 > **Beta: a lot of work is still to do.** Expect bugs.
 
@@ -89,7 +89,7 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 - **Dropouts over USB:** the connection sometimes breaks while driving. Sometimes Android Auto comes back by itself, sometimes the phone has to be plugged in again
 - **Waze voice:** sometimes it sounded low quality or came late; v0.5.6 has a fix, still to be confirmed over more drives
 - **Some cars react more slowly to the buttons** than our test car: v0.5.6 logs every step of a key, so a log from such a car shows where the time goes ([TESTERS.md](docs/TESTERS.md#the-detailed-button-log))
-- **Apple CarPlay does not work yet.** It is in development on this branch, untested with a real iPhone: [carplay/README.md](carplay/README.md)
+- **Apple CarPlay is not ready for daily use.** It is in development on this branch; it has run in one parked car: [carplay/README.md](carplay/README.md)
 - **Not tried yet:** inserting the install card from the SD card in a car (on the second car the same card was started over SSH), other software versions, other models
 
 ## The plan

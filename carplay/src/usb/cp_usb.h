@@ -49,6 +49,12 @@ struct cp_usb_result {
     int usbmux_iface;     /* ff/fe/02 */
     int net_iface;        /* the IP-over-USB interface, if any */
     int net_class, net_sub, net_proto;  /* what class it turned out to be */
+    /* the bulk channels, as the phone's own description lists them (endpoint descriptors, 7 bytes; [0] = 0: none) */
+    unsigned char mux_in[8], mux_out[8], net_in[8], net_out[8];
+    int net_data, net_alt;    /* the network's data interface and the setting in which it carries data */
+    int networks;             /* how many this configuration offers */
+    unsigned char net_note[8]; /* that channel, as the phone describes it */
+    int net_notify;           /* the control interface has its own notification channel */
 };
 
 struct cp_usb_cb {
@@ -62,6 +68,9 @@ struct cp_usb;
  * (cp_usb_mux.*). Opaque QNX libusbdi handle; NULL until CP_USB_CARPLAY_READY. */
 struct usbd_device;
 struct usbd_device *cp_usb_device(struct cp_usb *u);
+/* A handle of its own for one interface: each transfer carries the interface number of its handle. NULL on failure; cp_usb_detach it. */
+struct usbd_device *cp_usb_attach_iface(struct cp_usb *u, int configuration, int iface);
+void cp_usb_detach(struct usbd_device *d);
 
 /* Opens the USB stack and starts listening for devices. NULL on failure. */
 struct cp_usb *cp_usb_open(const struct cp_usb_cb *cb, void *ctx);

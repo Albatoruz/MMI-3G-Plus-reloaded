@@ -1,13 +1,13 @@
 # Makes a FAT32 SD card a ready CarPlay test card: checks your two Apple identity files, copies the folder "card" and the two files
 # to the top of the SD card and compares every file. Deletes nothing and sends nothing anywhere.
 # -To FOLDER (instead of an SD card) and -Identity FOLDER are for tests on a PC.
-param([string]$To = "", [string]$Identity = "")
+param([string]$To = "", [string]$Identity = "", [switch]$NoIdentity)
 $ErrorActionPreference = "Stop"; $src = Join-Path $PSScriptRoot "card"
 function Stop-Here($t) { Write-Host ""; Write-Host "STOPPED, the card is not ready: $t" -ForegroundColor Red; exit 1 }
 try {
     foreach ($n in "run.sh", "common.sh", "copie_scr.sh", "bin\cp-stack", "bin\cpdsp.bin") { if (-not (Test-Path -LiteralPath (Join-Path $src $n))) { Stop-Here "card\$n is missing. Unpack the whole zip first, then start this again" } }
+    $own = @(); if (-not $NoIdentity) { $own = @("certificate.p7b", "identity.pk8") }
     if (-not $Identity) { $Identity = Join-Path $PSScriptRoot "identity" }
-    $own = @("certificate.p7b", "identity.pk8")
     foreach ($n in $own) {
         $p = Join-Path $Identity $n
         if (-not (Test-Path -LiteralPath $p -PathType Leaf)) { Stop-Here "$n is missing. Put your own two files into the folder 'identity' first (none are included)" }
@@ -41,5 +41,5 @@ try {
         if (-not (& $same $j[0] $dst)) { Stop-Here "$($j[1]) was not copied correctly: try another card" }
     }
     Write-Host ""; Write-Host "DONE: $To is a CarPlay test card now ($($jobs.Count) files, compared). Eject it properly." -ForegroundColor Green
-    Write-Host "It holds your private Apple files: do not lend, share or upload the card. Next steps: README.txt"; exit 0
+    if (-not $NoIdentity) { Write-Host "It holds your private Apple files: do not lend, share or upload the card. Next steps: README.txt" }; exit 0
 } catch { Stop-Here $_.Exception.Message }

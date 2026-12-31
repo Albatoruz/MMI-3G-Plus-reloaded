@@ -10,7 +10,7 @@
 
 /* MP4: the index is written before the frames exist, so every frame gets the same size and is padded up to it.
  * avilive_sample: seen 54673 bytes in Waze, 82387 to 103283 in an S25 Ultra's key frames. A bigger one is lost and the phone has to start its picture again (grey). */
-long avilive_sample = 81920;
+long avilive_sample = 106496;      /* 104 KB: the iPhone's map sent key pictures of 82 to 93 KB; each one lost meant a frozen picture for up to 2 s (own car, test15) */
 #define SAMPLE (a->sample)
 #define RING (a->ringn)          /* 13 MB at 80 KB a picture: always the same number of pictures */
 #define SAMPLES (1966080000L / SAMPLE)   /* the plain film has to stay below 2 GB (24000 pictures = 13 minutes at 80 KB) */
@@ -19,6 +19,7 @@ long avilive_sample = 81920;
 #define SAMPLES_R 648000L
 #define LAP ((long)CHUNK * ROUND * SAMPLE)
 #define TAIL (SAMPLE * 22 + SAMPLE * 2 / 5)      /* 1792 KB at 80 KB a picture */
+#define HOLD (a->lead + 2)      /* the player is this many pictures behind: nothing new goes in. The chip shows 22 to 26 a second, not 30; without this the film ran away and the picture froze (test12) */
 #define QMAX 64
 #define QDROP 20                /* more waiting frames than this: ask for a key frame and jump to it */
 typedef struct { unsigned char *d; int n, key, mark; } au_t;
@@ -32,6 +33,7 @@ struct avilive {
     unsigned char *ring; long long end;     /* produced bytes (virtual file length so far; MP4R: without the index) */
     int round; long long last;             /* MP4R: where the player read last */
     au_t q[QMAX]; int qn;
+    long long want_at, seen_at; unsigned long reads, seen; long held;      /* where the player reads, and when we last saw it read */
     int need_key, want_key, playing;
     long long t0, last_want; long frames, real, dropped, errors, catchup;
     int mark_next, mark_state; long long mark_end;   /* the key path log: the followed picture and where it ends in the film */
@@ -129,17 +131,25 @@ static void padring(avilive_t *a, int v, long n)
 {
     while (n > 0) { long o = (long)(a->end % RING), k = RING - o < n ? RING - o : n; memset(a->ring + o, v, (size_t)k); a->end += k; n -= k; }
 }
+/* where the next 00 00 01 (or, with two = 1, also 00 00 00) begins from i on; n if there is none. Looks at every third byte only. */
+static int next_code(const unsigned char *d, int i, int n, int two)
+{
+    while (i + 2 < n) {
+        unsigned c = d[i + 2];
+        if (c > 1) { i += 3; continue; }
+        if (!d[i] && !d[i + 1] && (c || two)) return i;
+        i++;
+    }
+    return n;
+}
 /* MP4 frame: NAL units with their length in front (parameter sets are in the index), filled up to SAMPLE bytes */
 static void sample(avilive_t *a, const unsigned char *d, int n)
 {
     long left = SAMPLE; int i = 0;
-    while (i + 3 < n && !(d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1)) i++;
-    i += 3;
+    i = next_code(d, 0, n, 0) + 3;
     while (i < n) {
         int e = i, nx, last; unsigned char h[5]; long len;
-        while (e + 2 < n && !(d[e] == 0 && d[e + 1] == 0 && d[e + 2] <= 1)) e++;
-        if (e + 2 >= n) e = n;
-        for (nx = e; nx + 2 < n && !(d[nx] == 0 && d[nx + 1] == 0 && d[nx + 2] == 1); nx++) ;
+        e = next_code(d, e, n, 1); nx = next_code(d, e, n, 0);
         last = nx + 2 >= n; len = e - i;
         if (last && a->fmt == AVILIVE_MP4) len = left - 4;             /* zero bytes after the frame belong to it */
         h[0] = (unsigned char)(len >> 24); h[1] = (unsigned char)(len >> 16); h[2] = (unsigned char)(len >> 8); h[3] = (unsigned char)len;
@@ -186,10 +196,9 @@ void avilive_push(avilive_t *a, const unsigned char *d, int n)
     if (!b) { a->errors++; a->need_key = 1; return; }
     while (i + 3 < n) {
         int s, e, t;
-        if (!(d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1)) { i++; continue; }
+        if ((i = next_code(d, i, n, 0)) + 3 >= n) break;
         s = i + 3; e = s;
-        while (e + 3 <= n && !(d[e] == 0 && d[e + 1] == 0 && d[e + 2] <= 1)) e++;
-        if (e + 3 > n) e = n;
+        e = next_code(d, e, n, 1);
         t = d[s] & 31;
         if (t == 7 && e - s <= (int)sizeof a->sps) { if (a->spsn != e - s || memcmp(a->sps, d + s, (size_t)(e - s))) { memcpy(a->sps, d + s, (size_t)(e - s)); a->spsn = e - s; news = 1; } }
         else if (t == 8 && e - s <= (int)sizeof a->pps) { if (a->ppsn != e - s || memcmp(a->pps, d + s, (size_t)(e - s))) { memcpy(a->pps, d + s, (size_t)(e - s)); a->ppsn = e - s; news = 1; } }
@@ -206,7 +215,7 @@ void avilive_push(avilive_t *a, const unsigned char *d, int n)
 void avilive_restart(avilive_t *a, long long now)
 {
     unsigned char g[600];
-    qpop(a, a->qn); a->end = 0; a->last = 0; a->frames = 0; a->real = 0;
+    qpop(a, a->qn); a->end = 0; a->last = 0; a->want_at = 0; a->reads = a->seen = 0; a->seen_at = now; a->frames = 0; a->real = 0;
     memcpy(g, a->ps, (size_t)a->psn); memcpy(g + a->psn, REPEAT, REPEATN); sample(a, g, a->psn + REPEATN);      /* black until the first picture */
     a->need_key = 1; a->want_key = 1; a->last_want = now; a->playing = 1; a->t0 = now;
 }
@@ -215,12 +224,14 @@ void avilive_tick(avilive_t *a, long long now)
 {
     long due;
     if (!a->playing) return;
+    if (a->reads != a->seen) { a->seen = a->reads; a->seen_at = now; }
     due = (long)((now - a->t0) * a->fps / 1000000) + a->lead;
     if (due - a->frames > a->fps * 2) { a->t0 += (long long)(due - a->frames) * 1000000 / a->fps; due = a->frames + 1; }  /* we were stopped */
     if ((a->need_key || a->qn > QDROP) && now - a->last_want > 2000000) { a->want_key = 1; a->last_want = now; }
     if (a->fmt != AVILIVE_AVI && due > a->samples) due = a->samples;
     while (a->frames < due) {
         int done = 0;
+        if (a->reads && a->end - a->want_at >= HOLD * SAMPLE && now - a->seen_at < 2000000) { a->t0 = now - (long long)(a->frames - a->lead) * 1000000 / a->fps; a->held++; break; }
         if (a->qn && a->frames >= 2) {
             au_t *q = &a->q[0]; int k = q->key ? a->inn : 0, r = q->n + k; unsigned char *o = (unsigned char *)malloc((size_t)r + 1);
             if (r > SAMPLE - 64) { a->log("live video: picture of %d bytes is too big", r); if (r > a->toobig) a->toobig = r; r = -1; }
@@ -246,6 +257,7 @@ static long read_round(avilive_t *a, long off, unsigned char *buf, long n)
     }
     at = off - a->hdrn;
     if (a->last > at) at += (a->last - at + LAP / 2) / LAP * LAP;
+    a->reads++; a->want_at = at;
     if (at > a->end + TAIL) return done;               /* looking for an index at the end: there is none */
     if (at < a->end - RING + 65536) return done ? done : AVILIVE_GONE;
     if (at >= a->end) return done ? done : AVILIVE_WAIT;
@@ -260,6 +272,6 @@ long avilive_read(avilive_t *a, long off, unsigned char *buf, long n)
 }
 void avilive_stats(avilive_t *a, char *s, int n)
 {
-    snprintf(s, (size_t)n, "%ld frames out (%ld from the phone), %ld KB, waiting %d, dropped %ld, errors %ld, jumps %ld, %dx%d in %dx%d",
-             a->frames, a->real, (long)(a->end / 1024), a->qn, a->dropped, a->errors, a->catchup, a->vw, a->vh, a->cw, a->ch);
+    snprintf(s, (size_t)n, "%ld frames out (%ld from the phone), %ld KB, waiting %d, dropped %ld, errors %ld, jumps %ld, held %ld, %dx%d in %dx%d",
+             a->frames, a->real, (long)(a->end / 1024), a->qn, a->dropped, a->errors, a->catchup, a->held, a->vw, a->vh, a->cw, a->ch);
 }

@@ -27,7 +27,7 @@ static err_t ev_recv(void *a, struct tcp_pcb *p, struct pbuf *b, err_t e)
 { struct ap_media *m = a; (void)e; if (!b) { say(m, "event channel closed by the phone"); drop(&m->ev); return ERR_OK; } tcp_recved(p, b->tot_len); pbuf_free(b); return ERR_OK; }
 static void ev_err(void *a, err_t e) { struct ap_media *m = a; say(m, "event channel lost, code %d", (int)e); m->ev = 0; }
 static err_t ev_accept(void *a, struct tcp_pcb *p, err_t e)
-{ struct ap_media *m = a; if (e != ERR_OK || !p) return ERR_VAL; if (m->ev) { tcp_abort(p); return ERR_ABRT; } m->ev = p; tcp_arg(p, m); tcp_recv(p, ev_recv); tcp_err(p, ev_err); tcp_nagle_disable(p); say(m, "event channel is up"); return ERR_OK; }
+{ struct ap_media *m = a; if (e != ERR_OK || !p) return ERR_VAL; if (m->ev) { tcp_abort(p); return ERR_ABRT; } m->ev = p; if (p->mss > CP_PHONE_MSS) p->mss = CP_PHONE_MSS; tcp_arg(p, m); tcp_recv(p, ev_recv); tcp_err(p, ev_err); tcp_nagle_disable(p); say(m, "event channel is up"); return ERR_OK; }
 static int command(struct ap_media *m, struct pl *d)
 {
     static uint8_t t[1024], o[1100]; size_t bn = 0; unsigned char *b = bp_write(d, &bn); int n, r = -1; uint8_t nc[12];
@@ -40,6 +40,12 @@ static int command(struct ap_media *m, struct pl *d)
     free(b); return r;
 }
 int ap_media_key(struct ap_media *m) { struct pl *d = pl_dict(); pl_set(d, "type", pl_string("forceKeyFrame")); return command(m, d); }
+/* open one of the phone's screens ("maps:", "mobilephone:", "music:"), or Siri as if its button was pressed and let go. Names from the public
+ * AirPlay interface; not seen working with a real iPhone yet, a wrong one is only refused. */
+int ap_media_open(struct ap_media *m, const char *url)
+{ struct pl *d = pl_dict(), *p = pl_dict(); pl_set(p, "url", pl_string(url)); pl_set(d, "type", pl_string("requestUI")); pl_set(d, "params", p); return command(m, d); }
+int ap_media_siri(struct ap_media *m)
+{ int i, r = 0; for (i = 2; i <= 3 && !r; i++) { struct pl *d = pl_dict(), *p = pl_dict(); pl_set(p, "siriAction", pl_int(i)); pl_set(d, "type", pl_string("requestSiri")); pl_set(d, "params", p); r = command(m, d); } return r; }
 int ap_media_knob(struct ap_media *m, int press, int home, int back, int x, int y, int turn)
 {
     uint8_t r[4]; struct pl *d = pl_dict(); r[0] = (uint8_t)(!!press | !!home << 1 | !!back << 2); r[1] = (uint8_t)x; r[2] = (uint8_t)y; r[3] = (uint8_t)turn;
@@ -82,7 +88,7 @@ out: free(o);
 static int picture(struct ap_media *m)
 {
     uint8_t nc[12]; unsigned n, i, k;
-    ap_nonce_count(nc, m->sc_n++); if (m->bn < 16 || ap_open(m->sc_key, nc, m->head, 128, m->body, m->bn, m->body)) { say(m, "picture %lu does not decrypt: stream closed", m->pictures + 1); m->bad++; return -1; }
+    ap_nonce_count(nc, m->sc_n++); if (m->bn < 16 || ap_open_big(m->sc_key, nc, m->head, 128, m->body, m->bn, m->body)) { say(m, "picture %lu does not decrypt: stream closed", m->pictures + 1); m->bad++; return -1; }
     n = m->bn - 16;
     for (i = 0; i + 4 <= n; i += 4 + k) { k = (unsigned)m->body[i] << 24 | m->body[i + 1] << 16 | m->body[i + 2] << 8 | m->body[i + 3]; if (k > n - i - 4) break; }
     if (i != n) { m->bad++; return 0; }                                    /* lengths do not add up: left out */

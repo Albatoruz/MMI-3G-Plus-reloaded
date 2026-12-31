@@ -104,6 +104,7 @@ int chip_tick(void)
         else if (!strcmp(l[i], "@hidden")) { shown = 0; hide_at = 0; ev |= CHIP_HIDDEN; }
         else if (!strcmp(l[i], "@lost")) { shown = 0; ev |= CHIP_LOST; }
         else if (!strcmp(l[i], "@unusable")) unusable = 1;
+        else if (!strcmp(l[i], "@gone")) { unusable = 1; ev |= CHIP_GONE; }      /* CarPlay project change */
         else if (!strcmp(l[i], "@end")) ended = 1;
     }
     if (end) {

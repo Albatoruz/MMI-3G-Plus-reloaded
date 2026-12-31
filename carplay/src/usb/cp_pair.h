@@ -23,4 +23,8 @@
 int cp_pair_generate(struct pl **out, const unsigned char *device_pubkey_pem, size_t len,
                      const char *system_buid);
 
+/* Starts making the keys for cp_pair_generate in the background; call it early. Not needed, only faster. One pairing at a time. */
+void cp_pair_prepare(void);
+int cp_pair_prepared(void);      /* 1: finished (or never started) */
+
 #endif /* CP_PAIR_H */

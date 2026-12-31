@@ -32,7 +32,9 @@ OPS
 enum { NONE, REG, PAIR, IMM, MEM, CTL };
 typedef struct { u8 k, r, mode, off_reg, scaled; s32 v; } opnd;      /* r: 0-31 A, 32-63 B; MEM: base r, mode, v or off_reg */
 typedef struct { u32 at; u8 op, par, n, cond, neg, x, bad; opnd o[4]; int fn; } ins;
-static ins *I; static int NI; static int *at;       /* at[(addr-BASE)/4] = index or -1 */
+static ins *I; static int NI; static int *at; static int atl[0x10000]; static u32 lww[0x10000];      /* the same for code that runs from the chip's own memory, and its words */
+#define CODEAT(a) ((a) - BASE < SIZE ? at[((a) - BASE) / 4] : (a) < 0x40000 ? atl[(a) / 4] - 1 : -1)
+/* at[(addr-BASE)/4] = index or -1 */
 static char (*FN)[64]; static u32 *FA; static int NF; static u64 *FC, *FS;
 static u32 R[64], C[32]; static u32 pcs;
 static u64 cyc;
@@ -67,13 +69,13 @@ static void load(const char *f)
     while (fgets(l, sizeof l, h)) {
         u32 a, w; int n; char *p, *q; ins x;
         l[strcspn(l, "\r\n")] = 0;
-        if (sscanf(l, "%8x%n", &a, &n) != 1 || n != 8 || a < BASE || a >= BASE + SIZE) continue;
+        if (sscanf(l, "%8x%n", &a, &n) != 1 || n != 8 || (a >= 0x40000 && a < BASE) || a >= BASE + SIZE) continue;
         for (p = l + 8; *p == ' '; p++) ;
         if (*p == '_' || (*p == '.' ) || !isxdigit((u8)*p) || !isxdigit((u8)p[7]) || p[8] != ' ') {      /* a label */
             if (*p == '_' && p[1] != '_' && (q = strchr(p, ':'))) { *q = 0; if (NF == fcap) { fcap = fcap * 2 + 256; FN = realloc(FN, fcap * 64); FA = realloc(FA, fcap * 4); } if (!NF || FA[NF - 1] != a) { snprintf(FN[NF], 64, "%s", p + 1); FA[NF++] = a; } }
             continue;
         }
-        w = strtoul(p, 0, 16); memcpy(M + (a - BASE), &w, 4); p += 8;
+        w = strtoul(p, 0, 16); if (a < 0x40000) lww[a / 4] = w; else memcpy(M + (a - BASE), &w, 4); p += 8;
         memset(&x, 0, sizeof x); x.at = a; x.fn = NF - 1;
         while (*p == ' ') p++;
         if (!strncmp(p, "||", 2)) { x.par = 1; p += 2; }
@@ -89,7 +91,7 @@ static void load(const char *f)
         if (x.op == O_EXT || x.op == O_EXTU || x.op == O_SET || x.op == O_CLR) if (x.n == 4) { x.o[1].v = x.o[1].v << 5 | x.o[2].v; x.o[2] = x.o[3]; x.n = 3; }
         for (i = 0; i < x.n; i++) if (x.o[i].k == NONE) x.bad = 1;
         if (NI == cap) { cap = cap * 2 + 65536; I = realloc(I, cap * sizeof *I); }
-        at[(a - BASE) / 4] = NI; I[NI++] = x;
+        if (a < 0x40000) atl[a / 4] = NI + 1; else at[(a - BASE) / 4] = NI; I[NI++] = x;
     }
     fclose(h); FC = calloc(NF + 1, 8); FS = calloc(NF + 1, 8);
 }
@@ -106,13 +108,16 @@ static void load(const char *f)
 #endif
 static int usecache; static u32 l1p[512], l1d[128][2], l2[L2SETS][4]; static u8 l1l[128], l2n[L2SETS]; static u64 mP, mD, m2;
 static u8 l2d[L2SETS][4]; static u64 mW;      /* changed lines have to go back to the SDRAM before their place is used again */
-static u32 mReg[SIZE >> 14][2];      /* misses for every 16 KB, reading and writing */
+static u32 mReg[SIZE >> 12][2];      /* misses for every 4 KB, reading and writing */
+static u32 fastlo[8], fasthi[8]; static int nfast;      /* what if these places were on the chip? FAST=lo-hi,lo-hi */
+static void fastset(void) { char *e = getenv("FAST"); while (e && *e && nfast < 8) { fastlo[nfast] = strtoul(e, &e, 16); fasthi[nfast++] = strtoul(e + 1, &e, 16); if (*e == ',') e++; } }
 static int l2go(u32 a, int wr)
 {
+    { int f; if (a < 0x40000) return 5; for (f = 0; f < nfast; f++) if (a >= fastlo[f] && a < fasthi[f]) return 5; }
     u32 t = a >> 7, s = t % L2SETS; int i, c = 5;
     for (i = 0; i < 4; i++) if (l2[s][i] == t) { l2d[s][i] |= wr; return 5; }
     i = l2n[s]++ & 3; if (l2d[s][i]) { c += L2BACK; mW++; }
-    l2[s][i] = t; l2d[s][i] = wr; m2++; mReg[a - BASE < SIZE ? (a - BASE) >> 14 : 0][wr]++; return c + L2MISS;
+    l2[s][i] = t; l2d[s][i] = wr; m2++; mReg[a - BASE < SIZE ? (a - BASE) >> 12 : 0][wr]++; return c + L2MISS;
 }
 static int l2get(u32 a) { return l2go(a, 0); }
 static int l1pget(u32 a) { u32 t = a >> 5, s = t & 511; if (l1p[s] == t) return 0; l1p[s] = t; mP++;
@@ -286,7 +291,7 @@ end:
     if (usecache) printf("  misses: code %.2f M, data %.2f M, of these to SDRAM %.2f M, written back %.2f M\n", mP / 1e6, mD / 1e6, m2 / 1e6, mW / 1e6);
     { u64 all = 0, big; int j, b; for (j = 0; j < NF; j++) all += FC[j]; for (n = 0; n < 24; n++) { big = 0; b = 0; for (j = 0; j < NF; j++) if (FC[j] > big) { big = FC[j]; b = j; } if (!big) break; printf("  %5.1f %%  %7.2f M per picture, %5.2f of it waiting  %s\n", 100.0 * big / all, pics ? big / 1e6 / pics : 0, pics ? FS[b] / 1e6 / pics : 0, FN[b]); FC[b] = 0; } }
     for (n = 0; n < 2; n++) { int k, j, b; for (k = 0; k < 8; k++) { u64 big = 0; for (j = 0; j < NF; j++) if (WHO[n][j].c > big) big = WHO[n][b = j].c; if (big < 100000) break; printf("    %s for %s: %.2f M, %.0f times, %.1f KB a picture\n", n ? "memset" : "memcpy", FN[b], big / 1e6 / pics, (double)WHO[n][b].n / pics, WHO[n][b].b / 1024.0 / pics); WHO[n][b].c = 0; } }
-    if (getenv("MISSES")) for (n = 0; n < SIZE >> 14; n++) if (mReg[n][0] + mReg[n][1] > 100u * pics) printf("    %08x read %6.0f write %6.0f lines a picture\n", BASE + (n << 14), (double)mReg[n][0] / pics, (double)mReg[n][1] / pics);
+    if (getenv("MISSES")) for (n = 0; n < SIZE >> 12; n++) if (mReg[n][0] + mReg[n][1] > 100u * pics) printf("    %08x read %6.0f write %6.0f lines a picture\n", BASE + (n << 12), (double)mReg[n][0] / pics, (double)mReg[n][1] / pics);
     printf("  memory on the chip: %.1f MB\n", *(u32 *)(M + 0x7ff0020) / 1048576.0);
     printf("RESULT: %s\n", pics && !wrong ? "PASS (chip code decodes the same pictures as FFmpeg)" : "FAIL"); return !(pics && !wrong);
 }

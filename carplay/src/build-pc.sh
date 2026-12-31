@@ -35,7 +35,7 @@ echo "built $OUT/test_mfi.exe"
 
 # CarPlay USB role switch, against the fake stack.
 $GCC -O1 -Wall -Iusb -Iusb/test -o "$OUT/test_roleswitch.exe" \
-    usb/cp_usb_qnx.c usb/cp_usb_mux.c usb/cp_usb_ncm.c usb/cp_usb_rx.c usb/cp_ncm.c usb/test/fake_usbd.c usb/test/test_roleswitch.c -static -lpthread -lwinmm
+    usb/cp_usb_qnx.c usb/cp_usb_mux.c usb/cp_usb_ncm.c usb/cp_usb_rx.c usb/cp_ehci_look_qnx.c usb/cp_ncm.c usb/test/fake_usbd.c usb/test/test_roleswitch.c -static -lpthread -lwinmm
 echo "built $OUT/test_roleswitch.exe"
 
 # usbmux layer, against the fake iPhone.
@@ -44,7 +44,7 @@ echo "built $OUT/test_mux.exe"
 
 # cp_lockdown now pulls in cp_pair (RSA/X.509) and the cp_tls seam, so its tests link mbed TLS
 # and the pass-through TLS stub (src/usb/test/cp_tls_stub.c; real TLS is a separate file).
-LOCKDOWN_SRC="usb/cp_mux.c usb/cp_plist.c usb/cp_lockdown.c usb/cp_pair.c usb/test/cp_tls_stub.c usb/test/fake_phone_mux.c $ENT"
+LOCKDOWN_SRC="usb/cp_mux.c usb/cp_plist.c usb/cp_lockdown.c usb/cp_pair.c usb/cp_pairfile.c usb/test/cp_tls_stub.c usb/test/fake_phone_mux.c $ENT"
 
 # lockdown messages (QueryType/GetValue) over usbmux, against a fake lockdown service.
 $GCC $CF -Iusb -o "$OUT/test_lockdown.exe" \
@@ -53,7 +53,7 @@ echo "built $OUT/test_lockdown.exe"
 
 # lockdown pairing identity (RSA keys + root/host/device certificates).
 $GCC $CF -Iusb -o "$OUT/test_pair.exe" \
-    usb/cp_pair.c usb/cp_plist.c $ENT usb/test/test_pair.c "$OUT/mbedtls"/*.o -static -lws2_32
+    usb/cp_pair.c usb/cp_pairfile.c usb/cp_plist.c $ENT usb/test/test_pair.c "$OUT/mbedtls"/*.o -static -lws2_32
 echo "built $OUT/test_pair.exe"
 
 # lockdown pairing flow: Pair ("Trust this computer") / StartSession / StartService.
@@ -63,7 +63,7 @@ echo "built $OUT/test_pairflow.exe"
 
 # real TLS session (cp_tls.c): our client vs an mbed TLS server over an in-memory pipe.
 $GCC $CF -Iusb -o "$OUT/test_tls.exe" \
-    usb/cp_tls.c usb/cp_pair.c usb/cp_plist.c $ENT usb/test/test_tls.c "$OUT/mbedtls"/*.o -static -lws2_32 -lpthread
+    usb/cp_tls.c usb/cp_pair.c usb/cp_pairfile.c usb/cp_plist.c $ENT usb/test/test_tls.c "$OUT/mbedtls"/*.o -static -lws2_32 -lpthread
 echo "built $OUT/test_tls.exe"
 
 # CarKit service channel (cp_carkit): second-connection connect + byte round-trip over the fake.
@@ -103,9 +103,9 @@ LWFILES="core/init core/def core/mem core/memp core/netif core/pbuf core/ip core
          core/ipv6/ip6 core/ipv6/ip6_addr core/ipv6/ip6_frag core/ipv6/icmp6 core/ipv6/nd6 \
          core/ipv6/mld6 core/ipv6/ethip6 core/ipv6/inet6 netif/ethernet"
 mkdir -p "$OUT/lwip"
-if [ ! -f "$OUT/lwip/.done3" ]; then
+if [ ! -f "$OUT/lwip/.done4" ]; then
     for f in $LWFILES; do $GCC -O1 -w $LWINC -c "$LW/src/$f.c" -o "$OUT/lwip/$(basename "$f").o"; done
-    touch "$OUT/lwip/.done3"
+    touch "$OUT/lwip/.done4"
 fi
 
 # lwIP over the NCM link: init, netif bound to cp_ncm, IPv6 bring-up.
@@ -147,7 +147,7 @@ echo "built $OUT/test_setup.exe"
 
 # Our High profile decoder (libavc, plain C), for the video chip later. Compared with FFmpeg by src/dsp/test/run.sh.
 AV=../third_party/libavc; mkdir -p "$OUT/avc"
-for f in $AV/common/*.c $AV/decoder/*.c dsp/cp_avc.c dsp/cp_avc_port.c; do
+for f in $AV/common/*.c $AV/decoder/*.c dsp/cp_avc.c dsp/cp_avc_port.c dsp/cp_avc_cabac.c; do
     o="$OUT/avc/$(basename "$f" .c).o"
     [ "$o" -nt "$f" ] && [ "$o" -nt dsp/ih264_platform_macros.h ] && continue
     $GCC -O2 -w -Idsp -I$AV/common -I$AV/decoder -c "$f" -o "$o" || exit 1
@@ -170,6 +170,11 @@ $GCC $CF $LWINC -Iairplay -Iusb -Imfi -Ivideo -Wno-misleading-indentation -Wno-u
     airplay/cp_airplay.c airplay/cp_rtsp.c airplay/cp_bplist.c airplay/cp_fairplay.c usb/cp_plist.c mfi/mfi_local.c $ENT net/cp_lwip_port.c video/cp_video.c video/cp_h264.c video/cplive.c dsp/cp_dress.c \
     airplay/test/test_session.c "$OUT/lwip"/*.o "$OUT/mbedtls"/*.o -static -lws2_32
 echo "built $OUT/test_session.exe"
+# The MMI's knob and buttons through App connect
+$GCC -O1 -Wall -Wno-misleading-indentation -Ikeys -o "$OUT/test_keys.exe" keys/cp_keys.c keys/test/test_keys.c -static -lpthread -lws2_32
+echo "built $OUT/test_keys.exe"
 # The live film with iPhone-style pictures
 $GCC -O1 -Wall -Wno-misleading-indentation -Ivideo -o "$OUT/test_live.exe" video/cp_video.c video/cp_h264.c video/cplive.c dsp/cp_dress.c video/test/test_live.c -static
 echo "built $OUT/test_live.exe"
+$GCC -O1 -Wall -Wno-misleading-indentation -Ivideo -o "$OUT/test_slow.exe" video/cplive.c dsp/cp_dress.c video/test/test_slow.c -static
+echo "built $OUT/test_slow.exe"

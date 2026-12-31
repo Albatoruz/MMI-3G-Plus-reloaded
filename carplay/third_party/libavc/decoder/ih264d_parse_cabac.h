@@ -57,4 +57,14 @@ UWORD32 cabac_parse_8x8block_transform8x8_set(WORD16 *pi2_coeff_block,
                                               UWORD8 *pu1_left_nnz,
                                               dec_mb_info_t *ps_cur_mb_info);
 
+/* CarPlay project change: our own readers, unless CP_PLAIN asks for the original ones */
+#ifdef CP_PLAIN
+#define CP_READ_4x4 ih264d_read_coeff4x4_cabac
+#define CP_READ_8x8 ih264d_read_coeff8x8_cabac
+#else
+UWORD8 cp_read_coeff4x4(dec_bit_stream_t *bs, UWORD32 cat, bin_ctxt_model_t *sig, dec_struct_t *dec, bin_ctxt_model_t *coded);
+void cp_read_coeff8x8(dec_bit_stream_t *bs, dec_struct_t *dec, dec_mb_info_t *mb);
+#define CP_READ_4x4 cp_read_coeff4x4
+#define CP_READ_8x8 cp_read_coeff8x8
+#endif
 #endif  /* _IH264D_PARSE_CABAC_H_ */

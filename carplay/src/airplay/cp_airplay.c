@@ -166,16 +166,16 @@ static struct pl *build_info(const struct airplay *a)
     if (a->pair) { l = pl_array(); pl_append(l, pl_string(a->pair->device)); pl_set(r, "deviceID", pl_string(a->pair->device)); pl_set(r, "bluetoothIDs", l); }
     pl_set(r, "keepAliveLowPower", pl_bool(1)); pl_set(r, "rightHandDrive", pl_bool(0));
     /* the phone may take the screen and the sound whenever it wants */
-    m = pl_dict(); l = pl_array(); pl_append(l, resource(1)); pl_append(l, resource(2)); pl_set(m, "resources", l); l = pl_array();
+    m = pl_dict(); l = pl_array(); pl_append(l, resource(1)); if (!a->no_sound) pl_append(l, resource(2)); pl_set(m, "resources", l); l = pl_array();
     d = pl_dict(); pl_set(d, "appStateID", pl_int(1)); pl_set(d, "speechMode", pl_int(-1)); pl_append(l, d);
     d = pl_dict(); pl_set(d, "appStateID", pl_int(2)); pl_set(d, "state", pl_bool(0)); pl_append(l, d);
     d = pl_dict(); pl_set(d, "appStateID", pl_int(3)); pl_set(d, "state", pl_bool(0)); pl_append(l, d);
     pl_set(m, "appStates", l); pl_set(r, "modes", m);
-    l = pl_array(); for (i = 0; i < 6; i++) pl_append(l, latency(100, kinds[i])); pl_append(l, latency(101, 0)); pl_append(l, latency(101, "default")); pl_append(l, latency(102, "default")); pl_set(r, "audioLatencies", l);
+    l = pl_array(); for (i = 0; i < 6; i++) pl_append(l, latency(100, kinds[i])); pl_append(l, latency(101, 0)); pl_append(l, latency(101, "default")); pl_append(l, latency(102, "default")); if (a->no_sound) pl_free(l); else pl_set(r, "audioLatencies", l);
     /* 16-bit PCM: 0x10 16 kHz mono, 0x40 24 kHz mono, 0x8000 48 kHz stereo, 0x4000 48 kHz mono */
     l = pl_array(); pl_append(l, format(100, "compatibility", 0x8000 | 0x4000 | 0x40 | 0x10, 0x10)); pl_append(l, format(101, "compatibility", 0x8000 | 0x4000, 0)); pl_append(l, format(100, "default", 0x8000 | 0x4000 | 0x40 | 0x10, 0x10));
     pl_append(l, format(100, "alert", 0x8000 | 0x4000, 0)); pl_append(l, format(100, "media", 0x8000, 0)); pl_append(l, format(100, "telephony", 0x40 | 0x10, 0x40 | 0x10)); pl_append(l, format(100, "speechRecognition", 0x40 | 0x10, 0x40 | 0x10));
-    pl_append(l, format(101, "default", 0x8000 | 0x4000, 0)); pl_append(l, format(102, "media", 0x8000, 0)); pl_set(r, "audioFormats", l);
+    pl_append(l, format(101, "default", 0x8000 | 0x4000, 0)); pl_append(l, format(102, "media", 0x8000, 0)); if (a->no_sound) pl_free(l); else pl_set(r, "audioFormats", l);
     d = pl_dict(); pl_set(d, "uuid", pl_string(CP_AP_SCREEN)); pl_set(d, "widthPixels", pl_int(a->width)); pl_set(d, "heightPixels", pl_int(a->height));
     pl_set(d, "widthPhysical", pl_int(174)); pl_set(d, "heightPhysical", pl_int(104)); pl_set(d, "maxFPS", pl_int(a->fps ? a->fps : 25)); pl_set(d, "features", pl_int(2)); pl_set(d, "primaryInputDevice", pl_int(3));      /* knob only */
     l = pl_array(); pl_append(l, d); pl_set(r, "displays", l);

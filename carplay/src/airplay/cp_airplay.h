@@ -42,6 +42,7 @@ struct airplay {
     void *tctx;
     struct ap_pair *pair;             /* who we are and the pairing (cp_appair); 0: /pair-... answer 501 */
     const struct ap_channels *ch;
+    int no_sound;                     /* a test: tell the phone this car plays no sound */
     int fps;                          /* the most pictures a second we ask for */
     int recording;                    /* RECORD came: the phone sends */
     int video_streams, audio_streams;

@@ -66,6 +66,7 @@ static void send_tcp(uint16_t sport, uint16_t dport, uint32_t seq, uint32_t ack,
     enqueue(PROTO_TCP, th, sizeof th, data, len);
 }
 
+int fake_holes;
 static void on_tcp(const uint8_t *th, size_t blen)
 {
     uint16_t from = get16(th), to = get16(th + 2);
@@ -80,12 +81,13 @@ static void on_tcp(const uint8_t *th, size_t blen)
         P.phone_seq = 0;
         send_tcp(to, from, 0, seq + 1, TH_SYN | TH_ACK, NULL, 0);
         P.phone_seq = 1;                         /* our SYN consumed one */
-        P.connected = 1;
+        P.connected = 1; P.recv_next = seq + 1;
         return;
     }
     if (!P.connected) return;
     if ((flags & TH_ACK) && len) {               /* data: reply via the service, or echo */
-        P.recv_next = seq + (uint32_t)len;        /* cumulative (segments arrive contiguous) */
+        if (seq != P.recv_next) { fake_holes++; send_tcp(to, from, P.phone_seq, P.recv_next, TH_RST, NULL, 0); P.connected = 0; return; }     /* not the next one: closes, as in test11 */
+        P.recv_next = seq + (uint32_t)len;
         if (g_svc) {
             /* Reassemble the host's stream, then answer each whole [len][xml] message, exactly
              * as a real iPhone does (it waits for the complete length-prefixed request). */

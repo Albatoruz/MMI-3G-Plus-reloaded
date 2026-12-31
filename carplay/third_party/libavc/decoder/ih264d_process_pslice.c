@@ -329,6 +329,8 @@ WORD32 ih264d_mv_pred_ref_tfr_nby2_pmb(dec_struct_t * ps_dec,
 }
 
 
+void cp_rows_out(dec_struct_t *ps_dec);      /* CarPlay project change */
+
 WORD32 ih264d_decode_recon_tfr_nmb(dec_struct_t * ps_dec,
                                    UWORD32 u4_mb_idx,
                                    UWORD32 u4_num_mbs,
@@ -482,6 +484,10 @@ WORD32 ih264d_decode_recon_tfr_nmb(dec_struct_t * ps_dec,
     }
 
 
+
+    /* CarPlay project change: rows that are finished go to the output at once, while they are still in the cache (ih264d_format_conv.c) */
+    if(ps_dec->u4_nmb_deblk == 1 && ps_dec->u4_deblk_mb_x == 0)
+        cp_rows_out(ps_dec);
 
     if(u4_tfr_n_mb)
     {

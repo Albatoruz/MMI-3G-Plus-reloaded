@@ -23,7 +23,7 @@
 #define MEMP_NUM_PBUF               32
 #define MEMP_NUM_TCP_PCB            10
 #define MEMP_NUM_UDP_PCB            12
-#define MEMP_NUM_TCP_SEG            96         /* >= TCP_SND_QUEUELEN (lwIP sanity check) */
+#define MEMP_NUM_TCP_SEG            256        /* >= TCP_SND_QUEUELEN (lwIP sanity check) */
 #define PBUF_POOL_SIZE              64
 
 /* Protocols: IPv6 only. */
@@ -52,11 +52,18 @@
 #define TCP_MSS                     1440
 #define TCP_WND                     (32 * TCP_MSS)     /* a key picture is 40 to 80 KB */
 #define TCP_SND_BUF                 (8 * TCP_MSS)
+#define TCP_SND_QUEUELEN            128        /* many small packets, see CP_PHONE_MSS */
+/* Blocks of up to 128 bytes hardly ever stand on the way to the iPhone, those of 129 to 256 four times in ten (test12). 28 bytes NCM,
+ * 14 Ethernet, 40 IPv6, 20 TCP: 24 of ours fit well. */
+#define CP_PHONE_MSS                24
+#define CP_PHONE_CWND               2048       /* one cable, no other traffic: a lost packet is no reason to slow down */
 #define LWIP_NETIF_TX_SINGLE_PBUF   1
 
 /* Checksums computed in software (the NCM link gives us no offload). */
 #define CHECKSUM_GEN_ICMP6          1
 #define CHECKSUM_CHECK_ICMP6        1
+#define CHECKSUM_CHECK_TCP          0          /* USB checks every packet, and AirPlay's encryption every byte: a third time costs too much */
+#define CHECKSUM_CHECK_UDP          0
 
 /* Callbacks we use to learn when the link has an address. */
 #define LWIP_NETIF_STATUS_CALLBACK  1

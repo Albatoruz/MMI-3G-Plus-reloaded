@@ -14,6 +14,7 @@
 #include <sys/neutrino.h>
 #include "avilive.h"
 #include "livefile.h"
+#include "../net/cp_thread.h"
 
 #define MAXPEND 16
 #define MAXREAD 65536
@@ -109,13 +110,13 @@ static int io_close_live(resmgr_context_t *ctp, void *reserved, RESMGR_OCB_T *oc
 
 static void *disp_thread(void *x)
 {
-    dispatch_context_t *c = dispatch_context_alloc(dpp); (void)x;
+    dispatch_context_t *c = dispatch_context_alloc(dpp); (void)x; cp_thread("film read");
     while (run && c) { dispatch_context_t *d = dispatch_block(c); if (!d) { if (!run) break; continue; } c = d; dispatch_handler(c); }
     return 0;
 }
 static void *tick_thread(void *x)
 {
-    static unsigned char b[MAXREAD]; int i, n = 0; (void)x;
+    static unsigned char b[MAXREAD]; int i, n = 0; (void)x; cp_thread("film write");
     while (run) {
         usleep(5000);
         pthread_mutex_lock(&mx);
@@ -176,14 +177,9 @@ int livefile_mark_times(double *in_ms, double *rd_ms)
 }
 void livefile_push(const unsigned char *d, int n)
 {
-    static int tried; int ready, w, i;
+    static int tried; int ready;
     if (!av) return;
-    /* the phone waits for our answer: no pile of pictures, so the delay cannot grow */
-    for (i = 0; i < 50; i++) {
-        pthread_mutex_lock(&mx); w = nopen ? avilive_waiting(av) : 0; pthread_mutex_unlock(&mx);
-        if (w < 2) break;
-        usleep(4000);
-    }
+    /* CarPlay project change: never wait here. This thread also answers the iPhone; what piles up is dropped at the next key picture (cplive.c). */
     pthread_mutex_lock(&mx); avilive_push(av, d, n); ready = avilive_ready(av); pthread_mutex_unlock(&mx);
     if (ready && !tried) { tried = 1; attach(); }
 }

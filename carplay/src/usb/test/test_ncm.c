@@ -38,6 +38,16 @@ int main(void)
         printf("  codec: wrapped %zu-byte frame into a %zu-byte NTB and recovered it\n", sizeof frame, t);
     }
 
+    {   /* every shape a repeated frame can take: same frame inside, at a multiple of 4, never ending on a full packet */
+        static uint8_t f[1514], b[2100]; unsigned k; size_t l, i; int bad = 0;
+        for (i = 0; i < sizeof f; i++) f[i] = (uint8_t)(i * 5 + 1);
+        for (l = 60; l <= sizeof f; l++) for (k = 0; k < 9; k++) {
+            t = cp_ncm_wrap_try(b, sizeof b, 7, f, l, k);
+            if (!t || t % 512 == 0 || cp_ncm_unwrap(b, t, d, 4) != 1 || d[0].len != l || (d[0].data - b) % 4 || memcmp(d[0].data, f, l)) bad++;
+        }
+        printf("  repeated frames in other shapes: %s\n", bad ? "FAILED" : "ok"); fails += bad != 0;
+    }
+
     /* 2. send/receive over a fake peer */
     cp_ncm_fake_io(&io);
     n = cp_ncm_open(&io);

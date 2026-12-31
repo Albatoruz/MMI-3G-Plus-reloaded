@@ -40,11 +40,12 @@ MBFILES="bignum bignum_core constant_time ecp ecp_curves ecdh ecdsa \
          rsa rsa_alt_helpers pem base64 ctr_drbg aes \
          x509 x509_create x509write x509write_crt x509_crt \
          ssl_tls ssl_msg ssl_ciphersuites ssl_client ssl_tls12_client ssl_tls12_server cipher cipher_wrap gcm sha512 chacha20 poly1305 chachapoly"
-if [ ! -f "$OUT/mbedtls/.done3" ]; then
+if [ ! -f "$OUT/mbedtls/.done4" ]; then
     for b in $MBFILES; do
         $CC $CF -w -c "$MB/library/$b.c" -o "$OUT/mbedtls/$b.o"
     done
-    touch "$OUT/mbedtls/.done3"
+    $CC $CF -O2 -w -c "$MB/library/poly1305.c" -o "$OUT/mbedtls/poly1305.o"      # guards every picture: fast, not small
+    touch "$OUT/mbedtls/.done4"
 fi
 
 $CC $CF -c mfi/mfi_local.c -o "$OUT/mfi_local.o"
@@ -65,7 +66,7 @@ echo "built $OUT/cp-mux-test (SH4 ELF for the MMI)"
 
 # cp_lockdown pulls in cp_pair (RSA/X.509) and the cp_tls seam; its tests link mbed TLS and the
 # pass-through TLS stub (test-only; the real TLS is a separate file).
-LOCKDOWN_SRC="usb/cp_mux.c usb/cp_plist.c usb/cp_lockdown.c usb/cp_pair.c usb/test/cp_tls_stub.c usb/test/fake_phone_mux.c $ENT"
+LOCKDOWN_SRC="usb/cp_mux.c usb/cp_plist.c usb/cp_lockdown.c usb/cp_pair.c usb/cp_pairfile.c usb/test/cp_tls_stub.c usb/test/fake_phone_mux.c $ENT"
 
 # lockdown messages, cross-compiled for the MMI.
 $CC $CF -Iusb -o "$OUT/cp-lockdown-test" \
@@ -74,7 +75,7 @@ $STRIP "$OUT/cp-lockdown-test"
 echo "built $OUT/cp-lockdown-test (SH4 ELF for the MMI)"
 
 # lockdown pairing identity (RSA + X.509), cross-compiled for the MMI.
-$CC $CF $ENTINC -Iusb -o "$OUT/cp-pair-test" usb/cp_pair.c usb/cp_plist.c $ENT usb/test/test_pair.c "$OUT/mbedtls"/*.o -lm -lsocket
+$CC $CF $ENTINC -Iusb -o "$OUT/cp-pair-test" usb/cp_pair.c usb/cp_pairfile.c usb/cp_plist.c $ENT usb/test/test_pair.c "$OUT/mbedtls"/*.o -lm -lsocket
 $STRIP "$OUT/cp-pair-test"
 echo "built $OUT/cp-pair-test (SH4 ELF for the MMI)"
 
@@ -86,7 +87,7 @@ echo "built $OUT/cp-pairflow-test (SH4 ELF for the MMI)"
 
 # real TLS session (cp_tls.c), cross-compiled for the MMI.
 $CC $CF $ENTINC -Iusb -o "$OUT/cp-tls-test" \
-    usb/cp_tls.c usb/cp_pair.c usb/cp_plist.c $ENT usb/test/test_tls.c "$OUT/mbedtls"/*.o -lm -lsocket
+    usb/cp_tls.c usb/cp_pair.c usb/cp_pairfile.c usb/cp_plist.c $ENT usb/test/test_tls.c "$OUT/mbedtls"/*.o -lm -lsocket
 $STRIP "$OUT/cp-tls-test"
 echo "built $OUT/cp-tls-test (SH4 ELF for the MMI)"
 
@@ -133,9 +134,9 @@ LWFILES="core/init core/def core/mem core/memp core/netif core/pbuf core/ip core
          core/ipv6/ip6 core/ipv6/ip6_addr core/ipv6/ip6_frag core/ipv6/icmp6 core/ipv6/nd6 \
          core/ipv6/mld6 core/ipv6/ethip6 core/ipv6/inet6 netif/ethernet"
 mkdir -p "$OUT/lwip"
-if [ ! -f "$OUT/lwip/.done3" ]; then
-    for f in $LWFILES; do $CC -Os -w $LWINC -c "$LW/src/$f.c" -o "$OUT/lwip/$(basename "$f").o"; done
-    touch "$OUT/lwip/.done3"
+if [ ! -f "$OUT/lwip/.done5" ]; then
+    for f in $LWFILES; do $CC -O2 -w $LWINC -c "$LW/src/$f.c" -o "$OUT/lwip/$(basename "$f").o"; done
+    touch "$OUT/lwip/.done5"
 fi
 
 # lwIP over NCM (cp_netif), cross-compiled for the MMI.
@@ -182,10 +183,10 @@ $CC $CF -Imfi -Iairplay -Iusb -o "$OUT/cp-setup-test" \
 $STRIP "$OUT/cp-setup-test"
 echo "built $OUT/cp-setup-test (SH4 ELF for the MMI)"
 
-$CC $CF -D_LARGEFILE64_SOURCE -O2 $LWINC $ENTINC -Iusb -Imfi -Iairplay -Ivideo -o "$OUT/cp-stack" \
+$CC $CF -D_LARGEFILE64_SOURCE -O2 $LWINC $ENTINC -Iusb -Imfi -Iairplay -Ivideo -Ikeys -o "$OUT/cp-stack" keys/cp_keys.c \
     airplay/cp_apmedia.c video/cp_video_car.c video/cp_h264.c video/livefile_qnx.c video/cplive.c dsp/cp_dress.c video/chipctl.c video/proc.c video/cpdsp_qnx.c video/vchip.c \
-    usb/cp_usb_qnx.c usb/cp_usb_mux.c usb/cp_usb_ncm.c usb/cp_usb_rx.c usb/cp_mux.c usb/cp_ncm.c usb/cp_plist.c \
-    usb/cp_lockdown.c usb/cp_pair.c usb/cp_tls.c \
+    usb/cp_usb_qnx.c usb/cp_usb_mux.c usb/cp_usb_ncm.c usb/cp_usb_rx.c usb/cp_ehci_look_qnx.c usb/cp_mux.c usb/cp_ncm.c usb/cp_plist.c \
+    usb/cp_lockdown.c usb/cp_pair.c usb/cp_pairfile.c usb/cp_tls.c \
     usb/cp_carkit.c usb/cp_iap2.c usb/cp_iap2_auth.c usb/cp_iap2_msg.c usb/cp_carplay_session.c mfi/mfi_local.c \
     airplay/cp_apserver.c airplay/cp_airplay.c airplay/cp_appair.c airplay/cp_apcrypto.c airplay/cp_rtsp.c airplay/cp_bplist.c airplay/cp_fairplay.c \
     net/cp_netif.c net/cp_lwip_port.c $ENT usb/test/test_stack.c \

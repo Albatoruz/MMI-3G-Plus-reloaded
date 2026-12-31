@@ -127,7 +127,7 @@ static void commands(void)
 }
 int main(int c, char **v)
 {
-    unsigned last[8] = { 0 }, t[8]; int rc = 1, a, still = 0, sec = 0, since = 0, film_seen = 0, patched = 0; long next;
+    unsigned last[8] = { 0 }, t[8]; int rc = 1, a, still = 0, sec = 0, since = 0, film_seen = 0, patched = 0, gone = 0; long next;
     setvbuf(stdout, 0, _IOLBF, 0);
     if (c == 2 && !strcmp(v[1], "menu")) {
         if (cam_open() || camera()) { printf("the camera is on or unknown: screen left alone\n"); return 0; }
@@ -178,7 +178,11 @@ int main(int c, char **v)
         vc_capture(1);
         /* Audi's player forgets the place when the phone starts its picture anew (2026-12-23) */
         if (++since < 20 || since % 5 == 0) iom_rect(fd, src, dst);
-        if (sec % 2 == 0 && iom_time(fd, t) == 0) {
+        if (sec % 2 == 0 && iom_time(fd, t)) {      /* the player does not know our film any more: it has crashed or was restarted (own car, 2026-12-31) */
+            int e = errno; if (e == EBADF || e == ESRCH || e == ENXIO) gone = 3; else gone++;
+            if (gone >= 3) { printf("Audi's player is gone: %s\n@gone\n", strerror(e)); rc = 4; break; }
+        } else if (sec % 2 == 0) {
+            gone = 0;
             still = memcmp(t, last, sizeof t) ? 0 : still + 1; memcpy(last, t, sizeof t);
             if (still >= 3) { still = 0; since = 0; if (++bad > 3 || renew("it stood still")) { rc = 1; break; } }
         }
@@ -186,6 +190,7 @@ int main(int c, char **v)
     }
 back:
     if (shown) hide();
+    if (gone >= 3) { if (vc_all_off()) printf("NOT everything is back\n"); printf("@end\n"); return rc; }      /* no new film for a player in that state */
     if (fd >= 0) { iom_rect(fd, 0, 0); stop(fd); usleep(300000); }
     if (patched) { if (vc_all_off()) { rc = 3; printf("NOT everything is back\n"); } if (!film_seen) blank(v[2], 3); }
     printf("@end\n");

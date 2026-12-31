@@ -673,6 +673,38 @@ void ih264d_fmt_conv_420sp_to_420p(UWORD8 *pu1_y_src,
 /*         27 04 2005   NS              Draft                                */
 /*                                                                           */
 /*****************************************************************************/
+/* CarPlay project change: copies the finished rows of the picture being decoded. The filter still changes up to 3 lines above the next row of
+ * macroblocks (1 of the colour), so 4 (2) wait. Only a picture whose rows came one after another counts; anything else is copied at the end. */
+#ifdef _TMS320C6X
+extern int cp_c64_twice;
+#define CP_TWICE cp_c64_twice
+#else
+#define CP_TWICE 0
+#endif
+static const UWORD8 *cp_src; static UWORD8 *cp_dst; static UWORD32 cp_mbrow, cp_lines;
+void cp_rows_part(const UWORD8 *y, const UWORD8 *uv, UWORD8 *yd, UWORD8 *ud, UWORD8 *vd, WORD32 w, WORD32 from, WORD32 to, WORD32 ys, WORD32 uvs, WORD32 yds, WORD32 uvds)
+{
+    WORD32 c = (CP_TWICE ? from : from >> 1) * uvds;
+    if(to > from)
+        ih264d_fmt_conv_420sp_to_420p((UWORD8 *)y + from * ys, (UWORD8 *)uv + (from >> 1) * uvs, yd + from * yds, ud + c, vd + c, w, to - from, ys, uvs, yds, uvds, 1, 0);
+}
+void cp_rows_out(dec_struct_t *ps_dec)
+{
+    UWORD32 row = ps_dec->u4_deblk_mb_y, last = ps_dec->u2_frm_ht_in_mbs, to; UWORD8 *y = ps_dec->ps_cur_pic->pu1_buf1; WORD32 w = ps_dec->u2_pic_wd;
+    UWORD8 *d = ps_dec->ps_out_buffer->pu1_bufs[0];
+    if(row == 1) { cp_src = y; cp_dst = d; cp_mbrow = cp_lines = 0; }
+    if(!cp_src || cp_src != y || cp_dst != d || row != cp_mbrow + 1 || row > last || ps_dec->u1_chroma_format != IV_YUV_420P || ps_dec->u4_share_disp_buf
+       || ps_dec->u2_disp_width != w || ps_dec->u2_disp_height != last << 4 || !d || ps_dec->ps_cur_slice->u1_field_pic_flag || ps_dec->ps_cur_slice->u1_mbaff_frame_flag)
+    { cp_src = 0; return; }
+    to = (row << 4) - (row < last ? 4 : 0);
+    cp_rows_part(y, ps_dec->ps_cur_pic->pu1_buf2, d, ps_dec->ps_out_buffer->pu1_bufs[1], ps_dec->ps_out_buffer->pu1_bufs[2], w, cp_lines, to, ps_dec->u2_frm_wd_y, ps_dec->u2_frm_wd_uv, w, w >> 1);
+    cp_lines = to; cp_mbrow = row;
+}
+UWORD32 cp_rows_done(const void *src, const void *dst)      /* is this picture already there, whole? */
+{
+    UWORD32 n = cp_src && cp_src == src && cp_dst == dst ? cp_lines : 0; cp_src = 0; return n;
+}
+
 void ih264d_format_convert(dec_struct_t *ps_dec,
                            ivd_get_display_frame_op_t *pv_disp_op,
                            UWORD32 u4_start_y,

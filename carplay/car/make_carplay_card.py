@@ -14,17 +14,24 @@ PICTURES = {
     "start":   (BLUE,  "Starting CarPlay", "Plug the iPhone into the AMI cable\nand unlock it. Tap Trust if it asks.\nTo stop, unplug the iPhone."),
     "done":    (GREEN, "Finished", "Take the card out. Restart the MMI and\ncheck the reversing camera."),
     "trouble": (AMBER, "Finished, with trouble", "Take the card out. Restart the MMI and\ncheck the reversing camera."),
+    "replug":  (BLUE,  "Trying again", "Unplug the iPhone, wait 5 seconds,\nplug it in again and unlock it."),
+    "wait":    (BLUE,  "The MMI is still starting", "CarPlay starts by itself in a few minutes.\nPlease do not plug in the iPhone yet."),
+    "keys":    (BLUE,  "Getting ready", "Only the first time, up to 5 minutes.\nPlease do not plug in the iPhone yet."),
     "nophone": (AMBER, "No iPhone seen", "Try another cable. The logs are\non the card all the same."),
 }
 README = """CarPlay test build %(v)s for the Audi MMI 3G+ (HN+R, software K0942_4), iPhone by cable
 %(notice)s
-TEST BUILD, NOT A RELEASE. IN DEVELOPMENT: tested on a PC only, never yet with a real iPhone.
+TEST BUILD, NOT A RELEASE. IN DEVELOPMENT: the CarPlay picture of a real iPhone has been on the screen of a real car, with faults.
 
 WHAT IT DOES
 Insert the card and CarPlay starts by itself: the iPhone is switched to CarPlay, pairs with the car, and its live picture is shown
 through our own decoder on the MMI's video chip. If something on the way fails, the log says where.
-NOT there yet: sound (the phone will be silent while CarPlay runs) and the knob. You can only look.
-Nothing is installed. It stops Audi's iPod driver and changes the video chip's memory; a restart of the MMI undoes both.
+NOT there yet: CarPlay's own sound. The card tells the iPhone that this car has none, so music goes on over the car's Bluetooth:
+connect the iPhone to the MMI by Bluetooth as well and choose it as the source. Calls, Siri and spoken directions are not tested.
+The MMI's knob and buttons work only if App Connect (our Android Auto project) is installed; this is new and not tested in a car yet.
+While CarPlay is in front, App Connect keeps the keys from Audi's menu; hold BACK for a second, or press MENU, and Audi's menu is back.
+Android Auto itself does not run from then on until you restart the MMI. Nothing of it is changed.
+Nothing is installed; only a small diary stays in the MMI (see below). It stops Audi's iPod driver and changes the video chip's memory; a restart of the MMI undoes both.
 On other software versions than K0942_4 the connection is tested, but no picture is shown.
 
 YOU NEED
@@ -39,9 +46,11 @@ Without Windows: copy everything in the folder "card" to the top of the SD card,
 
 IN THE CAR (parked, ignition on, better with a charger; never while driving)
 1. No Android phone plugged in, its Bluetooth off: Android Auto uses the same video chip.
-2. Switch the MMI on and wait 3 minutes. The iPhone is not plugged in yet.
-3. Insert the card. When "Starting CarPlay" shows, unlock the iPhone and plug it into the AMI cable.
-   Tap Trust and allow CarPlay if it asks. Keep it unlocked. Do not use reverse, the camera or App Connect.
+2. Switch the MMI on. The iPhone is not plugged in yet, also not left in from the run before.
+3. Insert the card. The card waits until the MMI has been on for 4 minutes: leave it alone until then.
+   The first time it then shows "Getting ready" for up to 5 minutes. When "Starting CarPlay" shows, unlock the iPhone and plug it into the AMI cable. You have 6 minutes for that.
+   Tap Trust and allow CarPlay if it asks. Keep it unlocked.
+   If the screen says "Trying again", unplug the iPhone, wait 5 seconds and plug it in again. Do not use reverse, the camera or App Connect.
 4. CarPlay runs for up to 15 minutes. To stop earlier, unplug the iPhone. LEAVE THE CARD IN until "Finished" appears.
    Then take it out. If the MMI hangs or restarts: what happened until then is on the card, send it all the same.
 5. RESTART THE MMI AND CHECK THE REVERSING CAMERA BEFORE YOU DRIVE.
@@ -50,8 +59,23 @@ SEND BACK
 - the whole folder "logs", NOT the carplay folder with your files. In it, for each run:
     RESULT.txt    how far it got, iPhone model and iOS version       stack.txt   every step of CarPlay with its time, and why one failed
     log.txt       what the card did                                  1-, 2-, 3-  what the MMI itself said before, during and at the end
+    mmi-*         the diary kept inside the MMI, before and after this run
     appconnect-*  Android Auto's own log, if it is installed
 - which cable, what both screens showed; a short video of the picture if there is one
+
+THE LOGS INSIDE THE MMI: /mnt/efs-persist/mmi3gplus-carplay, normally well under 1 MB. They survive a restart, a crash and a card taken out early.
+    diary.log   the steps reached, one line each        last.log   the end of the last CarPlay log
+    last-run, older-run   all log files of the last two runs
+The iPhone's Trust is kept in a second folder, mmi3gplus-carplay-trust, so you tap Trust only once. It holds keys: do not send it to anyone.
+The next card run copies diary.log and last.log to the card. To remove everything: put an empty file named no-diary beside run.sh on the
+card and run the card once more.
+
+STARTING IT OVER SSH, WITHOUT A CARD (only if you know SSH)
+Copy everything in the folder "card", with your two files in carplay/mfi, to /fs/tmpfs/carplay-card, then:
+    ksh /fs/tmpfs/carplay-card/run.sh /fs/tmpfs/carplay-card
+Nothing is printed; it goes on if the connection drops. The logs folder there is wiped by a restart: after the restart fetch the folder
+/mnt/efs-persist/mmi3gplus-carplay instead. The restart also wipes your two Apple files from the memory.
+Do not use the original test4 or older over SSH: they empty /fs/tmpfs, and with it your SSH and the logs.
 
 PRIVACY: addresses, serial numbers, e-mail and the iPhone's name are hidden before anything is written. Have a look before you send it.
 No warranty. The licences are in the folder "licences".

@@ -42,3 +42,6 @@ Certs/
 test-builds/
 carplay/third_party/mbedtls-3.6.7/
 carplay/third_party/lwip/
+
+# source of the knob and buttons, not key files
+!/carplay/src/keys/
