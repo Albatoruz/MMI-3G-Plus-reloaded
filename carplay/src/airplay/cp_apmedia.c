@@ -28,17 +28,18 @@ static err_t ev_recv(void *a, struct tcp_pcb *p, struct pbuf *b, err_t e)
 static void ev_err(void *a, err_t e) { struct ap_media *m = a; say(m, "event channel lost, code %d", (int)e); m->ev = 0; }
 static err_t ev_accept(void *a, struct tcp_pcb *p, err_t e)
 { struct ap_media *m = a; if (e != ERR_OK || !p) return ERR_VAL; if (m->ev) { tcp_abort(p); return ERR_ABRT; } m->ev = p; if (p->mss > CP_PHONE_MSS) p->mss = CP_PHONE_MSS; tcp_arg(p, m); tcp_recv(p, ev_recv); tcp_err(p, ev_err); tcp_nagle_disable(p); say(m, "event channel is up"); return ERR_OK; }
-static int command(struct ap_media *m, struct pl *d)
+static int command_to(struct ap_media *m, struct pl *d, int output)
 {
     static uint8_t t[1024], o[1100]; size_t bn = 0; unsigned char *b = bp_write(d, &bn); int n, r = -1; uint8_t nc[12];
     pl_free(d); if (!b || !m->ev) { free(b); return -1; }
     n = snprintf((char *)t, sizeof t, "POST /command RTSP/1.0\r\nCSeq: %d\r\nContent-Type: application/x-apple-binary-plist\r\nContent-Length: %u\r\n\r\n", ++m->cseq, (unsigned)bn);
     if (n > 0 && n + bn <= sizeof t && tcp_sndbuf(m->ev) >= n + bn + 18) {
         memcpy(t + n, b, bn); n += (int)bn; o[0] = (uint8_t)n; o[1] = (uint8_t)(n >> 8); ap_nonce_count(nc, m->ev_n);
-        if (!ap_seal(m->ev_key, nc, o, 2, t, (size_t)n, o + 2) && tcp_write(m->ev, o, (u16_t)(n + 18), TCP_WRITE_FLAG_COPY) == ERR_OK) { m->ev_n++; tcp_output(m->ev); r = 0; }
+        if (!ap_seal(m->ev_key, nc, o, 2, t, (size_t)n, o + 2) && tcp_write(m->ev, o, (u16_t)(n + 18), TCP_WRITE_FLAG_COPY) == ERR_OK) { m->ev_n++; if (output) tcp_output(m->ev); r = 0; }
     }
     free(b); return r;
 }
+static int command(struct ap_media *m, struct pl *d) { return command_to(m, d, 1); }
 int ap_media_key(struct ap_media *m) { struct pl *d = pl_dict(); pl_set(d, "type", pl_string("forceKeyFrame")); return command(m, d); }
 /* open one of the phone's screens ("maps:", "mobilephone:", "music:"), or Siri as if its button was pressed and let go. Names from the public
  * AirPlay interface; not seen working with a real iPhone yet, a wrong one is only refused. */
@@ -46,10 +47,25 @@ int ap_media_open(struct ap_media *m, const char *url)
 { struct pl *d = pl_dict(), *p = pl_dict(); pl_set(p, "url", pl_string(url)); pl_set(d, "type", pl_string("requestUI")); pl_set(d, "params", p); return command(m, d); }
 int ap_media_siri(struct ap_media *m)
 { int i, r = 0; for (i = 2; i <= 3 && !r; i++) { struct pl *d = pl_dict(), *p = pl_dict(); pl_set(p, "siriAction", pl_int(i)); pl_set(d, "type", pl_string("requestSiri")); pl_set(d, "params", p); r = command(m, d); } return r; }
-int ap_media_knob(struct ap_media *m, int press, int home, int back, int x, int y, int turn)
+static struct pl *knob_report(int press, int home, int back, int x, int y, int turn)
 {
     uint8_t r[4]; struct pl *d = pl_dict(); r[0] = (uint8_t)(!!press | !!home << 1 | !!back << 2); r[1] = (uint8_t)x; r[2] = (uint8_t)y; r[3] = (uint8_t)turn;
-    pl_set(d, "type", pl_string("hidSendReport")); pl_set(d, "uuid", pl_string("1")); pl_set(d, "hidReport", pl_data(r, 4)); return command(m, d);
+    pl_set(d, "type", pl_string("hidSendReport")); pl_set(d, "uuid", pl_string("1")); pl_set(d, "hidReport", pl_data(r, 4)); return d;
+}
+int ap_media_knob(struct ap_media *m, int press, int home, int back, int x, int y, int turn)
+{ return command(m, knob_report(press, home, back, x, y, turn)); }
+/* One movement and its release in one TCP output. On a slow USB NCM link two separate commands can reach the iPhone hundreds of ms apart;
+ * for the press that is a long press (Siri) instead of a click. Room for both is checked first: no press without its release. */
+int ap_media_knob_pair(struct ap_media *m, int press, int home, int back, int x, int y, int turn)
+{
+    int r;
+    if (!m->ev) return -1;
+    if (tcp_sndbuf(m->ev) < 1600 || tcp_sndqueuelen(m->ev) > 80) return -1;
+    r = command_to(m, knob_report(press, home, back, x, y, turn), 0);
+    if (r) return -1;
+    r = command_to(m, knob_report(0, 0, 0, 0, 0, 0), 1);
+    if (r) tcp_output(m->ev);                  /* the press is queued already; send it rather than leave it in the buffer */
+    return r;
 }
 
 /* ---- timing: 32 bytes: 80, kind (210 question, 211 answer), 0007, 0, three times (asked, got, sent) ---- */
