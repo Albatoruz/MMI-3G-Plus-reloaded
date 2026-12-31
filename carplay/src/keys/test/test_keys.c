@@ -41,6 +41,8 @@ int main(void)
     say("right\nright\nhide\nseq 2\n"); hear(); OK(hides == 1 && !*keys() && strstr(got, "open=0") && strstr(got, "seq 2\n"), "a menu key: CarPlay goes, waiting movements are dropped, keys are Audi's");
     say("show\n"); usleep(80000); OK(shows == 1, "opened again from the menu"); say("quit\n"); usleep(80000); OK(ends == 1, "App connect ends CarPlay");
     for (i = 0; i < 60; i++) say("right\n"); cp_keys_state(1, 1); usleep(50000); for (i = 0; i < 60; i++) say("right\n"); OK(strlen(keys()) <= 24, "a flood of turns does not pile up");
+    cp_keys_state(0, 0); cp_keys_wait(1); OK(strstr(hear(), "open=1 ") && strstr(got, "app=carplay"), "waiting for the iPhone: the keys are ours already"); say("right\nok\n"); OK(!*keys() && ends == 1, "... the knob does nothing then");
+    say("back\n"); usleep(80000); OK(ends == 2, "... BACK ends CarPlay"); say("hide\n"); usleep(80000); OK(ends == 3, "... a menu key too"); cp_keys_state(1, 1); say("back\n"); OK(!strcmp(keys(), "b") && ends == 3, "with the picture there BACK is CarPlay's own again");
     hear(); cp_keys_stop(); usleep(50000); i = recv(c, got, sizeof got - 1, 0); got[i > 0 ? i : 0] = 0; OK(strstr(got, "open=0") != 0, "at the end the keys go back to Audi first"); OK(recv(c, got, 10, 0) <= 0, "... then the line closes");
     printf("RESULT: %s\n", fails ? "FAIL" : "PASS"); return !!fails;
 }

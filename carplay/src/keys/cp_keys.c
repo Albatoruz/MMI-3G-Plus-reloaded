@@ -27,7 +27,7 @@ static void nonblock(sk s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK
 #define NQ 24                     /* more waiting movements are out of date */
 static struct { sk s; int used, n; char b[256], told[120]; } cl[NC];
 static struct cp_keys_screen scr; static const char *aa; static int port, have, notes;
-static volatile int run, phone, open_, linked;
+static volatile int run, phone, open_, linked, waiting;
 static sk ls = INVALID_SOCKET; static pthread_t th; static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
 static char q[NQ]; static int qn; static char held; static double held_at, held_next, tap_at;
 
@@ -35,7 +35,8 @@ static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
 static void put(char k, int n) { pthread_mutex_lock(&mx); while (n-- > 0 && qn < NQ) q[qn++] = k; pthread_mutex_unlock(&mx); }
 static void drop(void) { pthread_mutex_lock(&mx); qn = 0; pthread_mutex_unlock(&mx); held = 0; }
 int cp_keys_next(void) { int k = 0; pthread_mutex_lock(&mx); if (qn) { k = q[0]; memmove(q, q + 1, --qn); } pthread_mutex_unlock(&mx); return k; }
-void cp_keys_state(int p, int o) { phone = p; open_ = o; }
+void cp_keys_state(int p, int o) { phone = p; open_ = o; if (o) waiting = 0; }
+void cp_keys_wait(int on) { waiting = on; }
 int cp_keys_linked(void) { return linked; }
 
 static void address(struct sockaddr_in *a) { memset(a, 0, sizeof *a); a->sin_family = AF_INET; a->sin_port = htons((unsigned short)port); a->sin_addr.s_addr = htonl(INADDR_LOOPBACK); }
@@ -60,7 +61,7 @@ static int listen_(void)
 }
 static void inform(int i, int always)
 {
-    char b[120]; snprintf(b, sizeof b, "status phone=%d open=%d autostart=1 page=-1 row=0 cover=0 wireless=0 sound=0 usb=%d\n", phone, open_, phone);
+    char b[120]; snprintf(b, sizeof b, "status phone=%d open=%d autostart=1 page=-1 row=0 cover=0 wireless=0 sound=0 usb=%d app=carplay\n", phone, open_ || waiting, phone);
     if (!always && !strcmp(b, cl[i].told)) return;
     strcpy(cl[i].told, b); send(cl[i].s, b, (int)strlen(b), 0);
 }
@@ -77,6 +78,7 @@ static void line(int i, char *l)
     if (!strncmp(l, "seq ", 4)) { snprintf(b, sizeof b, "%.30s\n", l); send(cl[i].s, b, (int)strlen(b), 0); cl[i].told[0] = 0; inform(i, 1); return; }
     if (!strcmp(l, "status")) { linked = 1; inform(i, 1); return; }
     if (!strncmp(l, "note ", 5)) { if (!strncmp(l + 5, "close", 5) || !strncmp(l + 5, "press", 5) || notes++ < 100) printf("[%.2f] keys: App connect: %.100s\n", now(), l + 5); return; }
+    if (waiting && (!strcmp(l, "back") || !strcmp(l, "hide"))) { printf("[%.2f] keys: %s before the first picture: CarPlay is to end\n", now(), l); if (scr.quit) scr.quit(); return; }
     if (!strcmp(l, "show")) { printf("[%.2f] keys: CarPlay opened in the menu\n", now()); if (open_) scr.again(); else scr.show(1); return; }
     if (!strcmp(l, "hide")) { printf("[%.2f] keys: Audi's screen wanted, CarPlay goes on behind it\n", now()); drop(); open_ = 0; scr.show(0); return; }
     if (!strcmp(l, "again") || !strcmp(l, "uncover")) { scr.again(); return; }
@@ -128,7 +130,7 @@ int cp_keys_start(int p, const char *aadir, const struct cp_keys_screen *s)
 #ifdef _WIN32
     WSADATA w; WSAStartup(MAKEWORD(2, 2), &w);
 #endif
-    port = p; aa = aadir; scr = *s; run = 1; qn = notes = 0; held = 0; phone = open_ = linked = 0;
+    port = p; aa = aadir; scr = *s; run = 1; qn = notes = 0; held = 0; phone = open_ = linked = waiting = 0;
     pthread_attr_init(&a); pthread_attr_setstacksize(&a, 65536); have = !pthread_create(&th, &a, serve, 0); return have ? 0 : -1;
 }
 void cp_keys_stop(void)

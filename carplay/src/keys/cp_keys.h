@@ -7,6 +7,7 @@
 struct cp_keys_screen { void (*show)(int on); void (*again)(void); void (*window)(int on); void (*quit)(void); };     /* called from the keys' own thread */
 /* aadir = Android Auto's folder in the MMI's memory (0 = none). 0 = started; the port may come later */
 int  cp_keys_start(int port, const char *aadir, const struct cp_keys_screen *s);
+void cp_keys_wait(int on);     /* before the first picture our own pictures are up: the keys are ours, and BACK or a menu key ends CarPlay */
 void cp_keys_state(int phone, int on_screen);
 /* the next movement, 0 = none: r l turn, u d < > pushed, p press, b back, h home, M music, N maps, T phone, S Siri */
 int  cp_keys_next(void);

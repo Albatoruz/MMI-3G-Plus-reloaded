@@ -58,7 +58,7 @@ while read -r _p _c; do case "$_p" in ""|*[!0-9]*) continue ;; esac; kill "$_p";
 rm -f "${RAW:?}"; sleep "$TICK"
 
 # No CP_KEYS folder of Android Auto here: it has ended by itself, nobody is asked to stop.
-export MFI_DIR="${D}/identity" CP_VIDEO="$D" CP_SECONDS="${MP_SECONDS:-86400}" CP_PLUG="${MP_PLUG:-120}" CP_KEYS=/none CP_TRUST="$(trust_file)"
+export MFI_DIR="${D}/identity" CP_VIDEO="$D" CP_SECONDS="${MP_SECONDS:-86400}" CP_PLUG="${MP_PLUG:-120}" CP_KEYS=/none CP_WAIT_KEYS=1 CP_TRUST="$(trust_file)"
 "${D}/cp-stack" > "$STK" 2>&1 &
 S=$!; T=0; AT=; AGAIN=0; ON=
 while :; do

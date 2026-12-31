@@ -11,6 +11,7 @@ Everything so far is **beta**.
 - Less work for the MMI's processor: 10 to 13 % for CarPlay while parked (car)
 - New install card, rescue card and the tool that makes them. CarPlay shows nothing until it is opened in App connect (**PC only**).
   App connect needs an update before it can open CarPlay
+- While CarPlay waits for the iPhone, BACK or a menu key ends it (**PC only**)
 - Not there yet: CarPlay's own sound, Siri, calls, microphone. The reversing camera has not been tested while CarPlay runs
 
 ## Branch `carplay`, 2026-12-30: more complete logs from the CarPlay test card (in development, no release)

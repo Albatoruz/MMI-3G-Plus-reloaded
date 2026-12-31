@@ -339,7 +339,7 @@ int main(int argc, char **argv)      /* "uptime": only says how many seconds the
     /* Audi's programs run at 10. Lower (the card once started us at 1) the answers to the iPhone came many seconds late. */
     { int pol; struct sched_param p; if (!pthread_getschedparam(pthread_self(), &pol, &p)) { int was = p.sched_priority; p.sched_priority = 10; pol = pthread_setschedparam(pthread_self(), pol, &p); printf("priority %d -> 10 (%d)\n", was, pol); } }
     /* the MMI's own knob and buttons, through App connect (off: CP_KEYS=0) */
-    { static const struct cp_keys_screen ks = { cp_vcar_show, cp_vcar_again, cp_vcar_window, quit_now }; const char *d = env("CP_KEYS", "/fs/tmpfs/aa"); if (*d != '0') cp_keys_start(5300, d, &ks); }
+    { static const struct cp_keys_screen ks = { cp_vcar_show, cp_vcar_again, cp_vcar_window, quit_now }; const char *d = env("CP_KEYS", "/fs/tmpfs/aa"); if (*d != '0' && !cp_keys_start(5300, d, &ks)) cp_keys_wait(atoi(env("CP_WAIT_KEYS", "0"))); }
     if ((record = cp_pairfile_load(env("CP_TRUST", ""))) == 0) cp_pair_prepare();
     /* The first time the iPhone must not wait for our keys: it only asks for Trust after them, and in the own car it was pulled out before that. */
     if (!cp_pair_prepared()) { uint32_t t = sys_now(); printf("making the car's keys, do NOT plug in the iPhone yet\n"); while (!cp_pair_prepared() && sys_now() - t < 420000u) usleep(200000); printf("keys %s after %u s\n", cp_pair_prepared() ? "ready" : "NOT ready", (unsigned)((sys_now() - t) / 1000)); }

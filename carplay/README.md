@@ -56,7 +56,7 @@ Card tests: `bash car/test/install_test.sh FOLDER/carplay-install`, `bash car/te
 `car/make_carplay_install.py` makes a folder with `install-card/`, `rescue-card/`, `identity/` and two `.bat` files. You put your own two files into
 `identity`; `MAKE-RESCUE-CARD.bat` and `MAKE-INSTALL-CARD.bat` each make a finished SD card.
 - **CarPlay never starts by itself.** Nothing is added to the MMI's start and nothing is shown until you open it in App connect. Android Auto
-  ends then, and comes back when CarPlay is over.
+  ends then, and comes back when CarPlay is over. While CarPlay waits for the iPhone, BACK or a menu key ends it.
 - It writes only its own folder on the hard disk and two small folders in the MMI's storage. No file of Audi's, of Android Auto or of App connect is changed.
 - Every file is compared after copying. If something goes wrong, CarPlay stays switched off.
 - The rescue card removes CarPlay, your two Apple files and the iPhone's trust. It works without a picture. App connect has its own rescue card.
