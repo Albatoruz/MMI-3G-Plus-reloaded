@@ -230,8 +230,7 @@ static void move(char k)
     int rc; if (!moved || sys_now() - moved > 3000) moved = sys_now();
     if (k == 'S') rc = ap_media_siri(&S.media);
     else if (strchr("MNT", k)) rc = ap_media_open(&S.media, k == 'M' ? "music:" : k == 'N' ? "maps:" : "mobilephone:");
-    else { rc = ap_media_knob(&S.media, k == 'p', k == 'h', k == 'b', k == '>' ? 127 : k == '<' ? -127 : 0, k == 'd' ? 127 : k == 'u' ? -127 : 0, k == 'r' ? 1 : k == 'l' ? -1 : 0);
-    if (!rc) rc = ap_media_knob(&S.media, 0, 0, 0, 0, 0, 0); }
+    else rc = ap_media_knob_pair(&S.media, k == 'p', k == 'h', k == 'b', k == '>' ? 127 : k == '<' ? -127 : 0, k == 'd' ? 127 : k == 'u' ? -127 : 0, k == 'r' ? 1 : k == 'l' ? -1 : 0);
     printf("knob: %c %s\n", k, rc ? "NOT sent" : "sent");
 }
 static void session_pump(void *ctx)
