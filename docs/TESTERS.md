@@ -74,7 +74,7 @@ Only want to know whether the changes would fit? Use `--check` instead of `--pro
 For help, describe the car, the software version and the last `RESULT:` line of `log.txt`. Read `report.txt` and `aa-log.txt` yourself before you
 share them: they can name your phone.
 
-## App connect and Apple CarPlay (v0.5.8, not yet tested in a car)
+## App connect and Apple CarPlay (v0.5.8, works in one car, some bugs left)
 With Apple CarPlay installed, App connect opens on two tiles: **Android Auto** (blue) and **Apple CarPlay** (green). The Android Auto
 tile opens its page and Setup (new first row: Android Auto On/Off). The CarPlay tile starts CarPlay; hold BACK for a second to end it.
 CarPlay is optional: put your own two Apple identity files (`certificate.p7b`, `identity.pk8`) into `carplay-card/carplay/mfi` on

@@ -88,7 +88,7 @@ NAV, MEDIA and TEL are Audi's as always when Android Auto is not in front. Andro
 - **Dropouts over USB:** the connection sometimes breaks while driving. Sometimes Android Auto comes back by itself, sometimes the phone has to be plugged in again
 - **Waze voice:** sometimes it sounded low quality or came late; v0.5.6 has a fix, still to be confirmed over more drives
 - **Some cars react more slowly to the buttons** than our test car: v0.5.6 logs every step of a key, so a log from such a car shows where the time goes ([TESTERS.md](docs/TESTERS.md#the-detailed-button-log))
-- **Apple CarPlay is experimental (v0.5.8, not yet tested in a car in this form):** an optional part of the install card, started from App connect's CarPlay tile. It needs your own two Apple identity files (none are included) and runs only on `K0942_4`. No CarPlay sound, Siri or calls yet. Source: the `carplay` branch
+- **Apple CarPlay is experimental (v0.5.8, works in one car, some bugs left):** an optional part of the install card, started from App connect's CarPlay tile. It needs your own two Apple identity files (none are included) and runs only on `K0942_4`. No CarPlay sound, Siri or calls yet. Source: the `carplay` branch
 - **Not tried yet:** inserting the install card from the SD card in a car (on the second car the same card was started over SSH), other software versions, other models
 
 ## The plan

@@ -4,8 +4,8 @@ Everything so far is **beta**.
 
 "Car" = tried in one car (A8 D4, K0942). "PC" = tests on a PC only.
 
-## 2026-12-31, v0.5.8 Beta: App connect with Android Auto and Apple CarPlay (NOT yet tested in a car)
-**New** (all of it tested on a PC only so far; the first car test follows, results will be added here)
+## 2026-12-31, v0.5.8 Beta: App connect with Android Auto and Apple CarPlay
+**New** (first car test in the main test car, 2026-12-31: Android Auto and CarPlay both work; some bugs are left and will be listed here)
 - App connect opens on two tiles when Apple CarPlay is installed: Android Auto (blue) and Apple CarPlay (green), each side in its own
   colour, with our own icons. Without CarPlay installed it opens as before, in the new blue look (PC)
 - Android Auto's Setup has a new first row "Android Auto On/Off": off, Android Auto does not run at all (no USB, no wireless), only App
